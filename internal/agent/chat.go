@@ -78,7 +78,7 @@ func (h chat) history(w http.ResponseWriter, r *http.Request, a platform.Actor) 
 		platform.DBError(w, err)
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"messages": msgs, "next_cursor": after})
+	platform.JSON(w, 200, map[string]any{"messages": msgs, "next_cursor": after, "chat_available": h.model != nil})
 }
 
 // Serialize chat appends so a committed cursor never skips an earlier, uncommitted row.
@@ -147,6 +147,9 @@ func (h chat) send(w http.ResponseWriter, r *http.Request, actor platform.Actor)
 	if strings.TrimSpace(*body.Text) == "/offers" {
 		// A read-only tool may be retried. Never hold a DB transaction during HTTP.
 		replies = offerReplies(r.Context(), h.tools, actor)
+	} else {
+		replies = []Msg{{MessageID: "agent:" + body.ID, Kind: "text", Role: "agent",
+			Text: "Чат с ИИ сейчас недоступен. Заполните форму «Заявка на занятие». Предложения появятся здесь."}}
 	}
 	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {

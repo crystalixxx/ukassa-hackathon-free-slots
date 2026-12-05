@@ -7,23 +7,52 @@ import (
 	"time"
 )
 
-type Inventory struct{ DB *sql.DB }
+type Inventory struct {
+	DB *sql.DB
+	// AcceptsDeposits reports whether Checkout tracks payments for this studio.
+	AcceptsDeposits func(string) bool
+}
+
+func (i Inventory) acceptsDeposits(studio string) bool {
+	return i.AcceptsDeposits != nil && i.AcceptsDeposits(studio)
+}
 
 type Original struct {
+	GuestName string `json:"guest_name,omitempty"`
 	BookingID string `json:"booking_id"`
 	Seats     int    `json:"seats"`
 }
+type Reservation struct {
+	BookingID string `json:"booking_id"`
+	GuestID   string `json:"guest_id"`
+	Seats     int    `json:"seats"`
+	Status    string `json:"status"`
+}
 type Session struct {
-	ID       string     `json:"session_id"`
-	StartsAt time.Time  `json:"starts_at"`
-	Free     int        `json:"free_seats"`
-	Bookings []Original `json:"bookings"`
+	Price        int64         `json:"price_per_seat_minor"`
+	Deposit      int64         `json:"deposit_per_seat_minor"`
+	ServiceName  string        `json:"service_name"`
+	Published    int           `json:"published_seats"`
+	Publishable  int           `json:"publishable_seats"`
+	ID           string        `json:"session_id"`
+	StartsAt     time.Time     `json:"starts_at"`
+	Free         int           `json:"free_seats"`
+	Bookings     []Original    `json:"bookings"`
+	Reservations []Reservation `json:"reservations"`
 }
 
 func (i Inventory) Schedule(ctx context.Context, studio string) ([]Session, error) {
-	rows, err := i.DB.QueryContext(ctx, `SELECT s.id,s.starts_at,a.free,b.id,b.seats
+	rows, err := i.DB.QueryContext(ctx, `SELECT s.id,s.starts_at,COALESCE(svc.display_name,s.service_id,''),COALESCE(s.price_per_seat,0),COALESCE(s.deposit_per_seat,0),s.published_seats,a.publishable,a.free,b.id,b.seats,b.guest_id,b.status,b.manual_guest_name
  FROM booking.sessions s JOIN booking.inventory_availability a ON a.id=s.id
- LEFT JOIN booking.original_bookings b ON b.session_id=s.id AND NOT b.canceled
+ LEFT JOIN booking.services svc ON svc.studio_id=s.studio_id AND svc.id=s.service_id
+ LEFT JOIN LATERAL (
+   SELECT ob.id,ob.seats,NULL::text AS guest_id,NULL::text AS status,ob.manual_guest_name
+   FROM booking.original_bookings ob WHERE ob.session_id=s.id AND NOT ob.canceled
+   UNION ALL
+   SELECT o.booking_id,o.seats,r.guest_id,o.status,NULL::text
+   FROM booking.offers o JOIN booking.wait_requests r ON r.id=o.request_id
+   WHERE o.session_id=s.id AND o.status IN ('held','confirmed')
+ ) b ON true
  WHERE s.studio_id=$1 ORDER BY s.starts_at,s.id,b.id`, studio)
 	if err != nil {
 		return nil, err
@@ -32,18 +61,23 @@ func (i Inventory) Schedule(ctx context.Context, studio string) ([]Session, erro
 	sessions := []Session{}
 	for rows.Next() {
 		var s Session
-		var booking sql.NullString
+		var booking, guest, status, name sql.NullString
 		var seats sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.StartsAt, &s.Free, &booking, &seats); err != nil {
+		if err := rows.Scan(&s.ID, &s.StartsAt, &s.ServiceName, &s.Price, &s.Deposit, &s.Published, &s.Publishable, &s.Free, &booking, &seats, &guest, &status, &name); err != nil {
 			return nil, err
 		}
 		if len(sessions) == 0 || sessions[len(sessions)-1].ID != s.ID {
 			s.Bookings = []Original{}
+			s.Reservations = []Reservation{}
 			sessions = append(sessions, s)
 		}
-		if booking.Valid {
-			last := &sessions[len(sessions)-1]
-			last.Bookings = append(last.Bookings, Original{booking.String, int(seats.Int64)})
+		last := &sessions[len(sessions)-1]
+		if status.Valid {
+			last.Reservations = append(last.Reservations, Reservation{
+				BookingID: booking.String, GuestID: guest.String, Seats: int(seats.Int64), Status: status.String,
+			})
+		} else if booking.Valid {
+			last.Bookings = append(last.Bookings, Original{BookingID: booking.String, Seats: int(seats.Int64), GuestName: name.String})
 		}
 	}
 	return sessions, rows.Err()
@@ -97,6 +131,6 @@ func (i Inventory) Cancel(ctx context.Context, studio, booking, command string) 
 		if err != nil || count == 0 {
 			return err
 		}
-		return matchStudio(ctx, tx, studio)
+		return i.matchStudio(ctx, tx, studio)
 	})
 }

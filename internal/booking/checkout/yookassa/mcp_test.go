@@ -69,14 +69,15 @@ func TestMCPInvoiceContract(t *testing.T) {
 			switch req.Params.Tool {
 			case "create_invoice":
 				var args struct {
-					Amount amount     `json:"amount"`
-					Expiry string     `json:"expires_at"`
-					Cart   []cartItem `json:"cart"`
+					Amount      amount     `json:"amount"`
+					Description string     `json:"description"`
+					Expiry      string     `json:"expires_at"`
+					Cart        []cartItem `json:"cart"`
 				}
 				if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 					t.Error(err)
 				}
-				if args.Amount != (amount{"1000.00", "RUB"}) || len(args.Cart) != 1 ||
+				if args.Description != "FreeSlot: booking-1" || args.Amount != (amount{"1000.00", "RUB"}) || len(args.Cart) != 1 ||
 					args.Cart[0].Quantity != 2 || args.Cart[0].Price.Value != "500.00" ||
 					args.Expiry != "2026-12-05T10:00:00.000Z" {
 					t.Errorf("incorrect invoice arguments: %+v", args)
@@ -86,7 +87,7 @@ func TestMCPInvoiceContract(t *testing.T) {
 				if string(req.Params.Arguments) != `{"id":"invoice-1"}` {
 					t.Errorf("wrong invoice ID: %s", req.Params.Arguments)
 				}
-				data = `{"id":"invoice-1","status":"succeeded","amount":{"value":"1000.00","currency":"RUB"},"payment_details":{"id":"payment-1","status":"succeeded"}}`
+				data = `{"id":"invoice-1","status":"succeeded","description":"FreeSlot: booking-1","amount":{"value":"1000.00","currency":"RUB"},"payment_details":{"id":"payment-1","status":"succeeded"}}`
 			case "get_payment":
 				if string(req.Params.Arguments) != `{"id":"payment-1"}` {
 					t.Errorf("wrong payment ID: %s", req.Params.Arguments)
@@ -131,7 +132,7 @@ func TestMCPInvoiceContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checked.State != checkout.InvoicePaid || checked.Payment == nil || !checked.Payment.Succeeded ||
+	if checked.BookingID != "booking-1" || checked.State != checkout.InvoicePaid || checked.Payment == nil || !checked.Payment.Succeeded ||
 		checked.Payment.ID != "payment-1" || checked.Payment.AmountMinor != 100000 {
 		t.Fatalf("expected verified payment: %+v", checked)
 	}

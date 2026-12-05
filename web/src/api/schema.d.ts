@@ -347,6 +347,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/offers/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Отклонить предложение по просьбе гостя */
+        post: operations["decline_offer_for_guest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/studio/waitlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Заявки студии в порядке очереди */
+        get: operations["get_studio_waitlist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guest/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Действующие предложения гостя */
+        get: operations["get_guest_offers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/studio/sessions/{id}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Передать места FreeSlot, вернуть в расписание студии или записать гостя вручную */
+        post: operations["change_studio_session_quota"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guest/wait-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Мои заявки, доступные услуги и состояние предложений */
+        get: operations["guest_waitlist"];
+        put?: never;
+        /** Вступить в лист ожидания */
+        post: operations["create_guest_wait_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guest/wait-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Изменить пожелания своей заявки */
+        patch: operations["update_guest_wait_request"];
+        trace?: never;
+    };
+    "/guest/waitlist/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Выйти из листа ожидания, сохранив оформленные брони */
+        post: operations["guest_leave_waitlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/waitlist/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Выйти из листа ожидания, сохранив оформленные брони */
+        post: operations["internal_leave_waitlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/studio/payment-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Счета студии, требующие сверки */
+        get: operations["get_studio_payment_reviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/studio/bookings/{id}/reconcile-invoice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Сверить счёт по данным платёжного провайдера */
+        post: operations["reconcile_studio_invoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -429,7 +600,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "offer_expired" | "places_unavailable" | "stale_version" | "command_conflict" | "checkout_not_authorized" | "forbidden" | "not_found" | "validation_failed" | "payment_unavailable" | "not_implemented" | "internal_error" | "unavailable";
+            code: "offer_expired" | "places_unavailable" | "stale_version" | "command_conflict" | "checkout_not_authorized" | "forbidden" | "not_found" | "validation_failed" | "payment_unavailable" | "not_implemented" | "internal_error" | "unavailable" | "invoice_mismatch" | "quota_unavailable" | "agent_unavailable";
             message: string;
         };
         Event: {
@@ -488,7 +659,12 @@ export interface components {
             name: string;
             timezone: string;
             payment_profile_id: string;
+            /** @description Есть хотя бы одно предстоящее занятие. После последнего занятия разрешена загрузка нового расписания. */
+            has_upcoming_sessions: boolean;
+            services: components["schemas"]["StudioService"][];
             configured: boolean;
+            /** @description Для этой студии подключён приём предоплаты. */
+            accepts_deposits: boolean;
         };
         StudioService: {
             service_id: string;
@@ -525,6 +701,38 @@ export interface components {
             studio_id: string;
             guest_id: string;
             guest_token: string;
+        };
+        StudioWaitRequest: {
+            request_id: string;
+            guest_id: string;
+            service_name: string;
+            preferences: components["schemas"]["Preferences"];
+            /** @enum {string} */
+            status: "waiting" | "offered" | "held" | "confirmed";
+        };
+        GuestOfferState: {
+            offer_id: string;
+            request_id: string;
+            /** @enum {string} */
+            status: "open" | "expired" | "declined" | "replaced" | "stale" | "held" | "confirmed" | "released" | "left" | "payment_unavailable";
+            booking_id?: string;
+        };
+        GuestWaitlist: {
+            services: components["schemas"]["StudioService"][];
+            requests: components["schemas"]["WaitRequest"][];
+            timezone: string;
+            offer_states: components["schemas"]["GuestOfferState"][];
+            /** @description Есть запрос на подбор, в том числе с временным резервом. */
+            can_leave: boolean;
+        };
+        StudioPaymentReview: {
+            booking_id: string;
+            guest_id: string;
+            session_id: string;
+            invoice_id?: string;
+            amount_minor: number;
+            /** @enum {string} */
+            currency: "RUB";
         };
     };
     responses: {
@@ -674,13 +882,16 @@ export interface operations {
                      *           }
                      *         }
                      *       ],
-                     *       "next_cursor": "msg-inv-01"
+                     *       "next_cursor": "msg-inv-01",
+                     *       "chat_available": true
                      *     }
                      */
                     "application/json": {
                         messages: components["schemas"]["Msg"][];
                         /** @description Курсор последнего доставленного сообщения. На пустой странице сохраняет after, а в начале пустой истории равен пустой строке. */
                         next_cursor: string;
+                        /** @description Для произвольного текста подключён ИИ-агент. */
+                        chat_available: boolean;
                     };
                 };
             };
@@ -875,7 +1086,8 @@ export interface operations {
                      *           "service_id": "wheel",
                      *           "name": "Гончарный круг"
                      *         }
-                     *       ]
+                     *       ],
+                     *       "accepts_deposits": true
                      *     }
                      */
                     "application/json": {
@@ -883,6 +1095,8 @@ export interface operations {
                         requests: components["schemas"]["WaitRequest"][];
                         offers: components["schemas"]["Quote"][];
                         services: components["schemas"]["StudioService"][];
+                        /** @description Для этой студии подключён приём предоплаты. */
+                        accepts_deposits: boolean;
                     };
                 };
             };
@@ -1079,6 +1293,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["PaymentUnavailable"];
         };
     };
     post_internal_tools_search_alternatives: {
@@ -1152,6 +1367,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["PaymentUnavailable"];
         };
     };
     post_internal_tools_switch_offer: {
@@ -1226,6 +1442,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["PaymentUnavailable"];
         };
     };
     post_guest_offers_id_decline: {
@@ -1280,6 +1497,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["PaymentUnavailable"];
         };
     };
     post_guest_offers_id_accept: {
@@ -1334,6 +1552,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            503: components["responses"]["PaymentUnavailable"];
         };
     };
     get_guest_bookings_id: {
@@ -1520,7 +1739,13 @@ export interface operations {
                      *               "booking_id": "seed-2",
                      *               "seats": 1
                      *             }
-                     *           ]
+                     *           ],
+                     *           "reservations": [],
+                     *           "service_name": "Гончарный круг",
+                     *           "published_seats": 0,
+                     *           "publishable_seats": 0,
+                     *           "price_per_seat_minor": 250000,
+                     *           "deposit_per_seat_minor": 50000
                      *         }
                      *       ]
                      *     }
@@ -1530,11 +1755,29 @@ export interface operations {
                             session_id: string;
                             /** Format: date-time */
                             starts_at: string;
+                            /** @description Свободно для ручной записи, возврата или резерва гостем внутри выделенной квоты. */
                             free_seats: number;
                             bookings: {
                                 booking_id: string;
                                 seats: number;
+                                /** @description Имя гостя при ручной записи из квоты. */
+                                guest_name?: string;
                             }[];
+                            /** @description Места, занятые гостями из листа ожидания */
+                            reservations: {
+                                booking_id: string;
+                                guest_id: string;
+                                seats: number;
+                                /** @enum {string} */
+                                status: "held" | "confirmed";
+                            }[];
+                            service_name: string;
+                            /** @description Всего мест, выделенных FreeSlot, включая занятые. */
+                            published_seats: number;
+                            /** @description Сколько ещё можно передать с учётом вместимости и исходных записей. */
+                            publishable_seats: number;
+                            price_per_seat_minor: number;
+                            deposit_per_seat_minor: number;
                         }[];
                     };
                 };
@@ -1857,6 +2100,525 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    decline_offer_for_guest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Студия из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена. */
+                "X-Studio-ID"?: components["parameters"]["DelegatedStudio"];
+                /** @description Гость из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена. */
+                "X-Guest-ID"?: components["parameters"]["DelegatedGuest"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "command_id": "cmd-decline",
+                 *       "expected_version": 1
+                 *     }
+                 */
+                "application/json": {
+                    command_id: string;
+                    expected_version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "ok": true
+                     *     }
+                     */
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["PaymentUnavailable"];
+        };
+    };
+    get_studio_waitlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Состояние заявок */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        requests: components["schemas"]["StudioWaitRequest"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    get_guest_offers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Действующие предложения */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        offers: components["schemas"]["Quote"][];
+                        /** @description Для этой студии подключён приём предоплаты. */
+                        accepts_deposits: boolean;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    change_studio_session_quota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "command_id": "publish-01",
+                 *       "action": "publish",
+                 *       "seats": 2
+                 *     }
+                 */
+                "application/json": {
+                    command_id: string;
+                    /** @enum {string} */
+                    action: "publish" | "book" | "withdraw";
+                    seats: number;
+                    guest_name?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "ok": true
+                     *     }
+                     */
+                    "application/json": {
+                        ok: boolean;
+                        /** @description Идентификатор созданной ручной записи. */
+                        booking_id?: string;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    guest_waitlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Действующие предложения */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestWaitlist"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    create_guest_wait_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "command_id": "cmd-wait-01",
+                 *       "preferences": {
+                 *         "service_id": "wheel",
+                 *         "group_size": 2,
+                 *         "budget_total_minor": 600000,
+                 *         "windows": [
+                 *           {
+                 *             "weekdays": [
+                 *               1,
+                 *               2,
+                 *               3,
+                 *               4,
+                 *               5
+                 *             ],
+                 *             "earliest_local": "19:00"
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    command_id: string;
+                    preferences: components["schemas"]["Preferences"];
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "req-01",
+                     *       "version": 1,
+                     *       "preferences": {
+                     *         "service_id": "wheel",
+                     *         "group_size": 2,
+                     *         "budget_total_minor": 600000,
+                     *         "windows": [
+                     *           {
+                     *             "weekdays": [
+                     *               1,
+                     *               2,
+                     *               3,
+                     *               4,
+                     *               5
+                     *             ],
+                     *             "earliest_local": "19:00"
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["WaitRequest"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    update_guest_wait_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "command_id": "cmd-change",
+                 *       "expected_version": 1,
+                 *       "preferences": {
+                 *         "service_id": "wheel",
+                 *         "group_size": 2,
+                 *         "budget_total_minor": 600000,
+                 *         "windows": [
+                 *           {
+                 *             "weekdays": [
+                 *               1,
+                 *               2,
+                 *               3,
+                 *               4,
+                 *               5
+                 *             ],
+                 *             "earliest_local": "19:00"
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    command_id: string;
+                    expected_version: number;
+                    preferences: components["schemas"]["Preferences"];
+                    decline_offer_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "req-01",
+                     *       "version": 2,
+                     *       "preferences": {
+                     *         "service_id": "wheel",
+                     *         "group_size": 2,
+                     *         "budget_total_minor": 600000,
+                     *         "windows": [
+                     *           {
+                     *             "weekdays": [
+                     *               1,
+                     *               2,
+                     *               3,
+                     *               4,
+                     *               5
+                     *             ],
+                     *             "earliest_local": "19:00"
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["WaitRequest"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["PaymentUnavailable"];
+        };
+    };
+    guest_leave_waitlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    command_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "ok": true
+                     *     }
+                     */
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    internal_leave_waitlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Студия из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена. */
+                "X-Studio-ID"?: components["parameters"]["DelegatedStudio"];
+                /** @description Гость из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена. */
+                "X-Guest-ID"?: components["parameters"]["DelegatedGuest"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    command_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "ok": true
+                     *     }
+                     */
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_studio_payment_reviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reviews: components["schemas"]["StudioPaymentReview"][];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    reconcile_studio_invoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    invoice_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingStatus"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Счёт и бронь не совпадают */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["PaymentUnavailable"];
         };
     };
 }

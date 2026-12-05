@@ -58,6 +58,9 @@ func (o order) view() contracts.Booking {
 
 func (s *Service) Get(ctx context.Context, actor Actor, id string) (contracts.Booking, error) {
 	o, err := s.getScoped(ctx, actor, id)
+	if err == nil && o.Status == AwaitingPayment && o.invoiceID.Valid && s.config.StudioStores[actor.StudioID] != o.store {
+		o.InvoiceStatus = InvoiceReview
+	}
 	return o.view(), err
 }
 

@@ -86,6 +86,24 @@ func (c BookingClient) SwitchOffer(ctx context.Context, actor platform.Actor, in
 	err := c.call(ctx, actor, http.MethodPost, "/internal/tools/switch_offer", input, &out)
 	return out, err
 }
+func (c BookingClient) LeaveWaitlist(ctx context.Context, actor platform.Actor, commandID string) error {
+	var out struct{ OK bool }
+	err := c.call(ctx, actor, http.MethodPost, "/internal/waitlist/leave", map[string]string{"command_id": commandID}, &out)
+	if err == nil && !out.OK {
+		return fmt.Errorf("Booking did not confirm leaving the waitlist")
+	}
+	return err
+}
+
+func (c BookingClient) DeclineOffer(ctx context.Context, actor platform.Actor, offerID, commandID string, version int) error {
+	var out struct{ OK bool }
+	err := c.call(ctx, actor, http.MethodPost, "/internal/offers/"+url.PathEscape(offerID)+"/decline",
+		map[string]any{"command_id": commandID, "expected_version": version}, &out)
+	if err == nil && !out.OK {
+		return fmt.Errorf("Booking did not confirm the decline")
+	}
+	return err
+}
 func (c BookingClient) IssueDepositInvoice(ctx context.Context, actor platform.Actor, bookingID, commandID string) (checkout.Invoice, error) {
 	var out checkout.Invoice
 	err := c.call(ctx, actor, http.MethodPost, "/internal/tools/issue_deposit_invoice", map[string]string{"booking_id": bookingID, "command_id": commandID}, &out)

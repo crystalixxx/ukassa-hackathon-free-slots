@@ -27,16 +27,29 @@ func (i Inventory) Register(mux *http.ServeMux) {
 		panic(err)
 	}
 	i.registerOnboarding(mux, c)
-	registerInput(mux, i, c, "POST /internal/wait-requests", true, saveRequest)
-	registerInput(mux, i, c, "PATCH /internal/wait-requests/{id}", true, saveRequest)
-	registerInput(mux, i, c, "POST /internal/tools/search_alternatives", false, search)
-	registerInput(mux, i, c, "POST /internal/tools/switch_offer", true, switchOffer)
-	registerInput(mux, i, c, "POST /guest/offers/{id}/decline", true, decline)
+	i.registerGuestWaitlist(mux, c)
+	registerInput(mux, i, c, "POST /studio/sessions/{id}/quota", true, i.changeQuota)
+	mux.HandleFunc("GET /guest/offers", i.authorized("/guest/offers", func(w http.ResponseWriter, r *http.Request, a platform.Actor) {
+		w.Header().Set("Cache-Control", "no-store")
+		offers, err := i.openOffers(r.Context(), i.DB, a)
+		respond(w, map[string]any{"offers": offers, "accepts_deposits": i.acceptsDeposits(a.StudioID)}, err)
+	}))
+	mux.HandleFunc("GET /studio/waitlist", i.authorized("/studio/waitlist", func(w http.ResponseWriter, r *http.Request, a platform.Actor) {
+		w.Header().Set("Cache-Control", "no-store")
+		requests, err := i.waitlist(r.Context(), a.StudioID)
+		respond(w, map[string]any{"requests": requests}, err)
+	}))
+	registerInput(mux, i, c, "POST /internal/wait-requests", true, i.saveRequest)
+	registerInput(mux, i, c, "PATCH /internal/wait-requests/{id}", true, i.saveRequest)
+	registerInput(mux, i, c, "POST /internal/tools/search_alternatives", false, i.search)
+	registerInput(mux, i, c, "POST /internal/tools/switch_offer", true, i.switchOffer)
+	registerInput(mux, i, c, "POST /guest/offers/{id}/decline", true, i.decline)
+	registerInput(mux, i, c, "POST /internal/offers/{id}/decline", true, i.decline)
 	mux.HandleFunc("GET /internal/guest-context", i.authorized("/internal/guest-context", func(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 		var result guestContext
 		err := i.transaction(r.Context(), a.StudioID, func(tx *sql.Tx) error {
 			var err error
-			result, err = contextForGuest(r.Context(), tx, a)
+			result, err = i.contextForGuest(r.Context(), tx, a)
 			return err
 		})
 		respond(w, result, err)
@@ -153,6 +166,12 @@ func respond(w http.ResponseWriter, result any, err error) {
 		platform.Error(w, 409, "stale_version", "Условия изменились.")
 	case errors.Is(err, ErrOfferExpired):
 		platform.Error(w, 409, "offer_expired", "Срок предложения истёк.")
+	case errors.Is(err, ErrDepositsUnavailable):
+		platform.Error(w, 503, "payment_unavailable", "Студия пока не принимает предоплату. Ваша заявка остаётся в очереди.")
+	case errors.Is(err, errAlreadyWaiting):
+		platform.Error(w, 409, "already_waiting", "Ваша заявка уже в очереди. Её можно изменить в этом чате.")
+	case errors.Is(err, errQuota):
+		platform.Error(w, 409, "quota_unavailable", "Остаток мест изменился или мест недостаточно. Проверьте расписание.")
 	case errors.Is(err, ErrPlacesUnavailable):
 		platform.Error(w, 409, "places_unavailable", "Предложение недоступно для группы.")
 	case errors.Is(err, ErrCommandConflict):

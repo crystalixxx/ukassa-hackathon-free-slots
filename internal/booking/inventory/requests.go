@@ -32,16 +32,25 @@ type changeRequest struct {
 	DeclineOfferID  string      `json:"decline_offer_id"`
 }
 type guestContext struct {
-	Services []Service     `json:"services"`
-	Timezone string        `json:"timezone"`
-	Requests []WaitRequest `json:"requests"`
-	Offers   []Quote       `json:"offers"`
+	AcceptsDeposits bool          `json:"accepts_deposits"`
+	Services        []Service     `json:"services"`
+	Timezone        string        `json:"timezone"`
+	Requests        []WaitRequest `json:"requests"`
+	Offers          []Quote       `json:"offers"`
 }
 
 var errInvalid = errors.New("invalid request")
 
-func contextForGuest(ctx context.Context, tx *sql.Tx, a platform.Actor) (guestContext, error) {
-	out := guestContext{Services: []Service{}, Requests: []WaitRequest{}, Offers: []Quote{}}
+func (i Inventory) contextForGuest(ctx context.Context, tx *sql.Tx, a platform.Actor) (guestContext, error) {
+	out, err := i.guestPreferences(ctx, tx, a)
+	if err == nil {
+		out.Offers, err = i.openOffers(ctx, tx, a)
+	}
+	return out, err
+}
+
+func (i Inventory) guestPreferences(ctx context.Context, tx *sql.Tx, a platform.Actor) (guestContext, error) {
+	out := guestContext{AcceptsDeposits: i.acceptsDeposits(a.StudioID), Services: []Service{}, Requests: []WaitRequest{}, Offers: []Quote{}}
 	err := tx.QueryRowContext(ctx, "SELECT timezone FROM booking.inventory_studios WHERE id=$1", a.StudioID).Scan(&out.Timezone)
 	if err != nil {
 		return out, err
@@ -62,7 +71,7 @@ func contextForGuest(ctx context.Context, tx *sql.Tx, a platform.Actor) (guestCo
 		return out, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.version,r.preferences FROM booking.wait_requests r
- WHERE r.studio_id=$1 AND r.guest_id=$2 AND NOT EXISTS
+ WHERE r.studio_id=$1 AND r.guest_id=$2 AND r.left_at IS NULL AND NOT EXISTS
  (SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('held','confirmed')) ORDER BY r.queue_position`, a.StudioID, a.GuestID)
 	if err != nil {
 		return out, err
@@ -82,25 +91,32 @@ func contextForGuest(ctx context.Context, tx *sql.Tx, a platform.Actor) (guestCo
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	offers, err := tx.QueryContext(ctx, `SELECT `+offerColumns+` FROM booking.offers o JOIN booking.wait_requests r ON r.id=o.request_id
+	return out, nil
+}
+
+func (i Inventory) openOffers(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, a platform.Actor) ([]Quote, error) {
+	offers, err := db.QueryContext(ctx, `SELECT `+offerColumns+` FROM booking.offers o JOIN booking.wait_requests r ON r.id=o.request_id
  JOIN booking.sessions s ON s.id=o.session_id
  WHERE r.studio_id=$1 AND r.guest_id=$2 AND o.status='open' AND o.valid_until>statement_timestamp()
- AND NOT `+changedTerms+` ORDER BY r.queue_position`, a.StudioID, a.GuestID)
+ AND (o.deposit_minor=0 OR $3) AND NOT `+changedTerms+` ORDER BY r.queue_position`, a.StudioID, a.GuestID, i.acceptsDeposits(a.StudioID))
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	defer offers.Close()
+	list := []Quote{}
 	for offers.Next() {
 		q, err := scanOffer(offers)
 		if err != nil {
-			return out, err
+			return nil, err
 		}
-		out.Offers = append(out.Offers, q)
+		list = append(list, q)
 	}
-	return out, offers.Err()
+	return list, offers.Err()
 }
 
-func saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, input changeRequest) (any, error) {
+func (i Inventory) saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, input changeRequest) (any, error) {
 	p := input.Preferences
 	var known bool
 	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM booking.services WHERE studio_id=$1 AND id=$2)", a.StudioID, p.ServiceID).Scan(&known)
@@ -121,7 +137,8 @@ func saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, i
  VALUES($1,$2,$3,$4) RETURNING version`, result.RequestID, a.StudioID, a.GuestID, string(raw)).Scan(&result.Version)
 	} else {
 		var current int
-		err = tx.QueryRowContext(ctx, `SELECT version FROM booking.wait_requests WHERE id=$1 AND studio_id=$2 AND guest_id=$3`, id, a.StudioID, a.GuestID).Scan(&current)
+		err = tx.QueryRowContext(ctx, `SELECT version FROM booking.wait_requests r WHERE id=$1 AND studio_id=$2 AND guest_id=$3 AND left_at IS NULL
+ AND NOT EXISTS (SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('held','confirmed'))`, id, a.StudioID, a.GuestID).Scan(&current)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +146,7 @@ func saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, i
 			return nil, ErrStaleVersion
 		}
 		if input.DeclineOfferID != "" {
-			o, err := activeOffer(ctx, tx, a, input.DeclineOfferID, 0)
+			o, err := i.activeOffer(ctx, tx, a, input.DeclineOfferID, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -159,5 +176,5 @@ func saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, i
 	if err != nil {
 		return nil, err
 	}
-	return result, matchStudio(ctx, tx, a.StudioID)
+	return result, i.matchStudio(ctx, tx, a.StudioID)
 }

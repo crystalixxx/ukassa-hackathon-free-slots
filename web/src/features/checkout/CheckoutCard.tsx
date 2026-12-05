@@ -1,12 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
+import type { components } from '../../api/schema'
 import { guest, checked, date, money, problem, type Booking, type Quote } from '../../api/client'
 
-export function CheckoutCard({ offer, bookingId }: { offer?: Quote; bookingId?: string }) {
-  const [id, setId] = useState(bookingId)
+interface Props {
+  offer?: Quote
+  bookingId?: string
+  state?: components['schemas']['GuestOfferState']
+  waiting?: boolean
+  timezone: string
+}
+
+export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Props) {
+  const [acceptedId, setId] = useState<string>()
+  const id = bookingId ?? acceptedId ?? state?.booking_id
+  const active = state?.status === 'open'
   const [status, setStatus] = useState<Booking>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const command = useRef<string | null>(null)
+  const declineKey = useRef<string | null>(null)
+  const [declined, setDeclined] = useState(false)
+  const statusText = {
+    expired: 'Срок предложения истёк.', declined: 'Дата отклонена.',
+    replaced: 'Вы выбрали другой вариант.', stale: 'Места или условия этого предложения изменились.',
+    left: 'Вы вышли из очереди.', payment_unavailable: 'Студия временно не принимает предоплату за это занятие.',
+    open: '', held: '', confirmed: '', released: 'Резерв снят.',
+  }
+  const offerText = state?.status === 'open' && declined ? statusText.declined : state ? statusText[state.status] : ''
   useEffect(() => {
     if (!id) return
     const controller = new AbortController()
@@ -54,19 +74,38 @@ export function CheckoutCard({ offer, bookingId }: { offer?: Quote; bookingId?: 
       setBusy(false)
     }
   }
+  async function decline() {
+    if (!offer || busy) return
+    declineKey.current ??= crypto.randomUUID()
+    setBusy(true)
+    setError('')
+    try {
+      checked(await guest.POST('/guest/offers/{id}/decline', {
+        params: { path: { id: offer.offer_id } },
+        body: { command_id: declineKey.current, expected_version: offer.version },
+      }))
+      setDeclined(true)
+    } catch (e) {
+      setError(problem(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <div className="offer">
       {offer && (
         <>
-          <strong>{date(offer.starts_at)} МСК</strong>
+          <strong>{date(offer.starts_at, timezone)} ({timezone})</strong>
           <p>
             Мест: {offer.seats} · {money(offer.total_minor)} за группу
           </p>
-          {!id && (
+          {!id && active && !declined && (<div className="offer-actions">
             <button onClick={accept} disabled={busy}>
-              Забронировать за {money(offer.deposit_minor)} предоплаты
+              {offer.deposit_minor === 0 ? 'Забронировать без предоплаты' : `Забронировать за ${money(offer.deposit_minor)} предоплаты`}
             </button>
-          )}
+            <button className="decline" type="button" onClick={decline} disabled={busy}>Отклонить дату</button>
+          </div>)}
+          {!id && offerText && <p>{offerText}{waiting && ' Ваша заявка остаётся в очереди.'}</p>}
         </>
       )}
       {status && (

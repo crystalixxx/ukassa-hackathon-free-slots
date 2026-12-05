@@ -10,10 +10,11 @@ import (
 )
 
 var (
-	ErrOfferExpired      = errors.New("offer expired")
-	ErrStaleVersion      = errors.New("offer version changed")
-	ErrPlacesUnavailable = errors.New("not enough places")
-	ErrOfferNotFound     = errors.New("offer not found for this guest")
+	ErrDepositsUnavailable = errors.New("studio does not accept deposits")
+	ErrOfferExpired        = errors.New("offer expired")
+	ErrStaleVersion        = errors.New("offer version changed")
+	ErrPlacesUnavailable   = errors.New("not enough places")
+	ErrOfferNotFound       = errors.New("offer not found for this guest")
 )
 
 type offer struct {
@@ -36,7 +37,7 @@ func scanOffer(row scanner, extra ...any) (Quote, error) {
 	return q, err
 }
 
-func activeOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor, id string, version int) (offer, error) {
+func (i Inventory) activeOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor, id string, version int) (offer, error) {
 	var o offer
 	var changed bool
 	row := tx.QueryRowContext(ctx, `SELECT `+offerColumns+`,r.id,o.service_id,r.queue_position,o.status,
@@ -50,6 +51,8 @@ func activeOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor, id strin
 		return o, ErrOfferNotFound
 	case err != nil:
 		return o, err
+	case q.DepositMinor > 0 && (o.status == "open" || o.status == "stale") && !i.acceptsDeposits(actor.StudioID):
+		return o, ErrDepositsUnavailable
 	case version != 0 && q.Version != version, o.status == "replaced", o.status == "stale":
 		return o, ErrStaleVersion
 	case o.status == "expired" || o.expired:
@@ -62,14 +65,14 @@ func activeOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor, id strin
 	return o, nil
 }
 
-func (Inventory) HoldOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor, id string, version int, bookingID string) (Quote, error) {
+func (i Inventory) HoldOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor, id string, version int, bookingID string) (Quote, error) {
 	if err := lockStudio(ctx, tx, actor.StudioID); err != nil {
 		return Quote{}, err
 	}
 	if version < 1 {
 		return Quote{}, ErrStaleVersion
 	}
-	o, err := activeOffer(ctx, tx, actor, id, version)
+	o, err := i.activeOffer(ctx, tx, actor, id, version)
 	if err != nil {
 		return Quote{}, err
 	}
@@ -97,15 +100,15 @@ func (Inventory) HoldOffer(ctx context.Context, tx *sql.Tx, actor platform.Actor
 	return o.Quote, err
 }
 
-func (Inventory) ConfirmHold(ctx context.Context, tx *sql.Tx, bookingID string) error {
-	return finishHold(ctx, tx, bookingID, "confirmed")
+func (i Inventory) ConfirmHold(ctx context.Context, tx *sql.Tx, bookingID string) error {
+	return i.finishHold(ctx, tx, bookingID, "confirmed")
 }
 
-func (Inventory) ReleaseHold(ctx context.Context, tx *sql.Tx, bookingID string) error {
-	return finishHold(ctx, tx, bookingID, "released")
+func (i Inventory) ReleaseHold(ctx context.Context, tx *sql.Tx, bookingID string) error {
+	return i.finishHold(ctx, tx, bookingID, "released")
 }
 
-func finishHold(ctx context.Context, tx *sql.Tx, id, target string) error {
+func (i Inventory) finishHold(ctx context.Context, tx *sql.Tx, id, target string) error {
 	var studio string
 	err := tx.QueryRowContext(ctx, `SELECT r.studio_id FROM booking.offers o JOIN booking.wait_requests r ON r.id=o.request_id
  WHERE booking_id=$1`, id).Scan(&studio)
@@ -129,7 +132,7 @@ func finishHold(ctx context.Context, tx *sql.Tx, id, target string) error {
 		return err
 	}
 	if target == "released" {
-		return matchStudio(ctx, tx, studio)
+		return i.matchStudio(ctx, tx, studio)
 	}
 	return nil
 }

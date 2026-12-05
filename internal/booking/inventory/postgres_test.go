@@ -42,11 +42,21 @@ func newFixture(t *testing.T) *fixture {
 	prior := platform.DemoActor
 	platform.DemoActor = f.actor
 	t.Cleanup(func() { platform.DemoActor = prior })
+	orders := checkout.New(db, &f.inv)
+	t.Setenv("YOOKASSA_MCP_TOKEN", "test-token")
+	t.Setenv("YOOKASSA_STUDIO_ID", studio)
+	if err := orders.EnablePayments(); err != nil {
+		t.Fatal(err)
+	}
+	f.inv.AcceptsDeposits = orders.AcceptsDeposits
 	f.inv.Register(f.mux)
-	checkout.New(db, f.inv).Register(f.mux)
+	orders.Register(f.mux)
 	t.Cleanup(func() {
 		for _, query := range []string{
 			"DELETE FROM booking.outbox WHERE event->>'studio_id'=$1",
+			"DELETE FROM booking.checkout_invoices WHERE booking_id IN (SELECT id FROM booking.checkout_orders WHERE studio_id=$1)",
+			"DELETE FROM booking.checkout_consents WHERE booking_id IN (SELECT id FROM booking.checkout_orders WHERE studio_id=$1)",
+			"DELETE FROM booking.checkout_orders WHERE studio_id=$1",
 			"DELETE FROM booking.accept_commands WHERE studio_id=$1",
 			"DELETE FROM booking.orders WHERE studio_id=$1",
 			"DELETE FROM booking.inventory_commands WHERE studio_id=$1",
@@ -68,6 +78,7 @@ func newFixture(t *testing.T) *fixture {
 	f.exec(`INSERT INTO booking.sessions(id,studio_id,starts_at,capacity,service_id,price_per_seat,deposit_per_seat)
  VALUES ($1,$3,date_trunc('week',now(),'UTC')+interval '11 days 16 hours 30 minutes',2,'wheel',250000,50000),
  ($2,$3,date_trunc('week',now(),'UTC')+interval '12 days 14 hours',2,'wheel',270000,50000)`, f.fri, f.sat, studio)
+	f.exec("UPDATE booking.sessions SET published_seats=2 WHERE id=$1", f.sat)
 	f.exec("INSERT INTO booking.original_bookings(id,session_id,seats) VALUES ($1,$3,1),($2,$3,1)", f.fri+"1", f.fri+"2", f.fri)
 	return f
 }
@@ -82,6 +93,9 @@ func (f *fixture) exec(query string, args ...any) {
 func serve(mux *http.ServeMux, a platform.Actor, method, path string, body []byte) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, bytes.NewReader(body))
 	token := platform.GuestToken
+	if strings.HasPrefix(path, "/studio/") {
+		token = platform.StudioToken
+	}
 	if strings.HasPrefix(path, "/internal/") {
 		token = platform.ServiceToken()
 	}
@@ -139,6 +153,9 @@ func (f *fixture) cancel(suffix string) {
 	if err := f.inv.Cancel(f.t.Context(), f.actor.StudioID, f.fri+suffix, suffix); err != nil {
 		f.t.Fatal(err)
 	}
+	f.call(f.actor, "POST", "/studio/sessions/"+f.fri+"/quota", map[string]any{
+		"action": "publish", "seats": 1, "command_id": "publish-" + suffix,
+	}, 200, nil)
 }
 func (f *fixture) eventCount(kind string) int {
 	f.t.Helper()
@@ -206,6 +223,36 @@ func TestPostgresMatchingAndTurns(t *testing.T) {
 	f.call(f.actor, "PATCH", path, update, 409, nil)
 }
 
+func TestPostgresZeroDepositConfirmedOnAccept(t *testing.T) {
+	f := newFixture(t)
+	f.exec("UPDATE booking.sessions SET deposit_per_seat=0 WHERE id=$1", f.fri)
+	f.wait("pair", preferences())
+	f.cancel("1")
+	f.cancel("2")
+	q := f.only("pair")
+	path := "/guest/offers/" + q.OfferID + "/accept"
+	var first checkout.BookingStatus
+	for _, key := range []string{"accept", "accept", "retry"} {
+		var b checkout.BookingStatus
+		f.call(f.actor, "POST", path, checkout.AcceptRequest{CommandID: key, ExpectedVersion: q.Version}, 200, &b)
+		if b.Status != "CONFIRMED" || b.Invoice != nil || (first.BookingID != "" && b != first) {
+			t.Fatalf("unexpected booking: %+v", b)
+		}
+		first = b
+	}
+	f.free(0)
+	sessions, err := f.inv.Schedule(t.Context(), f.actor.StudioID)
+	want := inventory.Reservation{BookingID: first.BookingID, GuestID: f.actor.GuestID, Seats: 2, Status: "confirmed"}
+	if err != nil || len(sessions) == 0 || len(sessions[0].Reservations) != 1 || sessions[0].Reservations[0] != want {
+		t.Fatalf("confirmed seats missing from studio schedule: %+v, %v", sessions, err)
+	}
+	report, err := checkout.New(f.inv.DB, f.inv).Results(t.Context(), f.actor.StudioID)
+	if err != nil || report.Bookings != 1 || report.Seats != 2 || report.Deposits != 0 || report.Value != q.TotalMinor ||
+		f.eventCount("BookingConfirmed") != 1 || f.eventCount("CheckoutAuthorized") != 0 {
+		t.Fatalf("incorrect zero-deposit result: %+v, %v", report, err)
+	}
+}
+
 func TestPostgresPatchReconcilesOpenOffer(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -224,7 +271,7 @@ func TestPostgresPatchReconcilesOpenOffer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.exec("INSERT INTO booking.services(studio_id,id) VALUES ($1,'painting')", f.actor.StudioID)
-			f.exec("UPDATE booking.sessions SET capacity=3 WHERE id=$1", f.fri)
+			f.exec("UPDATE booking.sessions SET capacity=3,published_seats=1 WHERE id=$1", f.fri)
 			f.cancel("1")
 			f.cancel("2")
 			p := preferences()
@@ -292,12 +339,12 @@ func TestPostgresAlternativeAndIsolation(t *testing.T) {
 	if got := f.only("pair"); got != q {
 		t.Fatalf("lost original offer: %+v", got)
 	}
-	f.exec("UPDATE booking.sessions SET price_per_seat=270000,capacity=1 WHERE id=$1", f.sat)
+	f.exec("UPDATE booking.sessions SET price_per_seat=270000,capacity=1,published_seats=1 WHERE id=$1", f.sat)
 	f.call(f.actor, "POST", "/internal/tools/switch_offer", choice, 409, nil)
 	if got := f.only("pair"); got != q {
 		t.Fatalf("lost Friday after losing seats: %+v", got)
 	}
-	f.exec("UPDATE booking.sessions SET capacity=2 WHERE id=$1", f.sat)
+	f.exec("UPDATE booking.sessions SET capacity=2,published_seats=2 WHERE id=$1", f.sat)
 	f.wait("next", preferences())
 	var switched, retry inventory.Quote
 	f.call(f.actor, "POST", "/internal/tools/switch_offer", choice, 200, &switched)
@@ -328,7 +375,11 @@ func TestPostgresAcceptRollbackAndSeats(t *testing.T) {
 	q := f.only("pair")
 	path := "/guest/offers/" + q.OfferID + "/accept"
 	failed := http.NewServeMux()
-	checkout.New(f.inv.DB, failAtCommit{f.inv}).Register(failed)
+	ordersModule := checkout.New(f.inv.DB, failAtCommit{f.inv})
+	if err := ordersModule.EnablePayments(); err != nil {
+		t.Fatal(err)
+	}
+	ordersModule.Register(failed)
 	if w := serve(failed, f.actor, "POST", path, []byte(`{"command_id":"failed","expected_version":1}`)); w.Code != 500 {
 		t.Fatalf("expected commit failure: %d %s", w.Code, w.Body)
 	}
@@ -439,7 +490,7 @@ func TestPostgresConcurrentHoldsAndRelease(t *testing.T) {
 func TestPostgresSplitSeatsAndRequote(t *testing.T) {
 	f := newFixture(t)
 	// One free seat in each of two eligible sessions cannot satisfy a pair.
-	f.exec("UPDATE booking.sessions SET capacity=1 WHERE id=$1", f.sat)
+	f.exec("UPDATE booking.sessions SET capacity=1,published_seats=1 WHERE id=$1", f.sat)
 	p := preferences()
 	p.Windows = append(p.Windows, inventory.Window{Weekdays: []int{6}, EarliestLocal: "16:00"})
 	f.wait("pair", p)
@@ -472,7 +523,7 @@ func TestPostgresSplitSeatsAndRequote(t *testing.T) {
 
 func TestPostgresConcurrentSwitchToLastSeats(t *testing.T) {
 	f := newFixture(t)
-	f.exec("UPDATE booking.sessions SET capacity=4 WHERE id=$1", f.fri)
+	f.exec("UPDATE booking.sessions SET capacity=4,published_seats=2 WHERE id=$1", f.fri)
 	f.wait("pair", preferences())
 	f.wait("second", preferences())
 	f.cancel("1")
@@ -526,5 +577,176 @@ func TestPostgresConcurrentSwitchToLastSeats(t *testing.T) {
 	}
 	if winners != 1 {
 		t.Fatalf("switch winners: %d", winners)
+	}
+}
+
+func TestPostgresShopDisconnectedAndReconnected(t *testing.T) {
+	f := newFixture(t)
+	f.wait("pair", preferences())
+	f.cancel("1")
+	f.cancel("2")
+	old := f.only("pair")
+	// Start the same API with a checkout that has no store configured.
+	paidInventory := f.inv
+	f.inv.AcceptsDeposits = nil
+	f.mux = http.NewServeMux()
+	f.inv.Register(f.mux)
+	checkout.New(f.inv.DB, &f.inv).Register(f.mux)
+	command := checkout.AcceptRequest{CommandID: "before-disconnect", ExpectedVersion: old.Version}
+	var failure struct{ Code string }
+	assertUnavailable := func() {
+		t.Helper()
+		f.call(f.actor, "POST", "/guest/offers/"+old.OfferID+"/accept", command, 503, &failure)
+		if failure.Code != "payment_unavailable" || len(f.offers("pair")) != 0 {
+			t.Fatal("disabled offer is still usable", failure)
+		}
+		f.free(2)
+	}
+	assertUnavailable()
+	if err := f.inv.ReconcileWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertUnavailable()
+	f.exec("UPDATE booking.sessions SET deposit_per_seat=0 WHERE id=$1", f.sat)
+	p := preferences()
+	p.Windows[0].Weekdays = []int{6}
+	p.Windows[0].EarliestLocal = "00:00"
+	f.call(f.actor, "POST", "/internal/wait-requests", map[string]any{"command_id": "join-saturday", "preferences": p}, 200, nil)
+	offers := f.offers("pair")
+	if len(offers) != 1 || offers[0].SessionID != f.sat || offers[0].DepositMinor != 0 {
+		t.Fatal(offers)
+	}
+	var options struct{ Options []inventory.Option }
+	f.call(f.actor, "POST", "/internal/tools/search_alternatives", map[string]any{"offer_id": offers[0].OfferID, "window": inventory.Window{Weekdays: []int{5}, EarliestLocal: "00:00"}, "group_size": 2}, 200, &options)
+	if len(options.Options) != 0 {
+		t.Fatal("unpayable alternative", options.Options)
+	}
+	choice := inventory.Option{SessionID: f.fri, StartsAt: old.StartsAt, Seats: 2, TotalMinor: old.TotalMinor, DepositMinor: old.DepositMinor, Currency: "RUB"}
+	f.call(f.actor, "POST", "/internal/tools/switch_offer", map[string]any{"command_id": "switch", "offer_id": offers[0].OfferID, "expected_version": offers[0].Version, "chosen_option": choice}, 503, nil)
+	if err := paidInventory.ReconcileWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := paidInventory.ReconcileWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	paidMux := http.NewServeMux()
+	paidInventory.Register(paidMux)
+	f.mux = paidMux
+	restored := f.offers("pair")
+	if len(restored) != 2 || restored[0].SessionID != f.fri || restored[0].OfferID == old.OfferID || f.eventCount("OfferReady") != 3 {
+		t.Fatalf("unexpected offers after reconnect: %+v", restored)
+	}
+}
+
+func TestPostgresStudioQuotaLifecycle(t *testing.T) {
+	f := newFixture(t)
+	path := "/studio/sessions/" + f.fri + "/quota"
+	act := func(action string, seats int, key string, want int) string {
+		t.Helper()
+		cmd := map[string]any{"action": action, "seats": seats, "command_id": key}
+		if action == "book" {
+			cmd["guest_name"] = "Анна"
+		}
+		var result struct {
+			BookingID string `json:"booking_id"`
+		}
+		f.call(f.actor, "POST", path, cmd, want, &result)
+		return result.BookingID
+	}
+	f.wait("pair", preferences())
+	act("publish", 1, "full", 409)
+	for _, suffix := range []string{"1", "2"} {
+		if err := f.inv.Cancel(t.Context(), f.actor.StudioID, f.fri+suffix, suffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.free(0)
+	if len(f.offers("pair")) != 0 {
+		t.Fatal("unpublished seats offered")
+	}
+	act("publish", 2, "two", 200)
+	act("publish", 2, "two", 200)
+	act("withdraw", 1, "two", 409)
+	q := f.only("pair")
+	f.call(f.actor, "POST", path, map[string]any{"action": "book", "command_id": "missing-name", "seats": 1}, 400, nil)
+	id := act("book", 1, "phone", 200)
+	if id == "" || act("book", 1, "phone", 200) != id {
+		t.Fatal("manual booking did not replay")
+	}
+	f.free(1)
+	if len(f.offers("pair")) != 0 {
+		t.Fatal("two-seat offer remained open")
+	}
+	f.call(f.actor, "POST", "/guest/offers/"+q.OfferID+"/accept", checkout.AcceptRequest{CommandID: "lost", ExpectedVersion: q.Version}, 409, nil)
+	act("withdraw", 2, "used", 409)
+	act("withdraw", 1, "one", 200)
+	f.free(0)
+	s, err := f.inv.Schedule(t.Context(), f.actor.StudioID)
+	if err != nil || s[0].Published != 1 || s[0].Publishable != 1 || len(s[0].Bookings) != 1 || s[0].Bookings[0].GuestName != "Анна" {
+		t.Fatalf("manual booking: %+v %v", s, err)
+	}
+	if err := f.inv.Cancel(t.Context(), f.actor.StudioID, id, "cancel-manual"); err != nil {
+		t.Fatal(err)
+	}
+	f.free(1)
+	act("publish", 1, "again", 200)
+	fresh := f.only("pair")
+	if fresh.OfferID == q.OfferID {
+		t.Fatal("expected a fresh offer")
+	}
+	var held checkout.BookingStatus
+	f.call(f.actor, "POST", "/guest/offers/"+fresh.OfferID+"/accept",
+		checkout.AcceptRequest{CommandID: "accept-fresh", ExpectedVersion: fresh.Version}, 200, &held)
+	for _, state := range []string{"held", "confirmed"} {
+		if state == "confirmed" {
+			f.transition(held.BookingID, true)
+		}
+		act("withdraw", 1, "withdraw-"+state, 409)
+		act("book", 1, "book-"+state, 409)
+		f.free(0)
+	}
+}
+
+func TestPostgresQuotaRaceWithGuest(t *testing.T) {
+	for _, action := range []string{"withdraw", "book"} {
+		t.Run(action, func(t *testing.T) {
+			f := newFixture(t)
+			p := preferences()
+			p.GroupSize = 1
+			f.wait("pair", p)
+			f.cancel("1")
+			q := f.only("pair")
+			path := "/studio/sessions/" + f.fri + "/quota"
+			cmd := map[string]any{"command_id": "admin", "action": action, "seats": 1}
+			if action == "book" {
+				cmd["guest_name"] = "Ирина"
+			}
+			raw, err := json.Marshal(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := make(chan struct{})
+			admin := make(chan *httptest.ResponseRecorder, 1)
+			guest := make(chan *httptest.ResponseRecorder, 1)
+			go func() { <-start; admin <- serve(f.mux, f.actor, "POST", path, raw) }()
+			go func() {
+				<-start
+				guest <- serve(f.mux, f.actor, "POST", "/guest/offers/"+q.OfferID+"/accept", []byte(`{"command_id":"guest","expected_version":1}`))
+			}()
+			close(start)
+			a, g := <-admin, <-guest
+			if !(a.Code == 200 && g.Code == 409 || a.Code == 409 && g.Code == 200) {
+				t.Fatalf("race: admin %d %s, guest %d %s", a.Code, a.Body, g.Code, g.Body)
+			}
+			f.free(0)
+			f.call(f.actor, "POST", path, map[string]any{"command_id": "extra", "action": "withdraw", "seats": 1}, 409, nil)
+			if g.Code == 200 {
+				if f.eventCount("CheckoutAuthorized") != 1 {
+					t.Fatal("hold missing checkout")
+				}
+			} else if f.eventCount("CheckoutAuthorized") != 0 {
+				t.Fatal("checkout created for lost race")
+			}
+		})
 	}
 }

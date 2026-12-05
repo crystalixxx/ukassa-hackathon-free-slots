@@ -1,10 +1,22 @@
 
 import { useState } from 'react'
 import { Icon } from '../components/Icon'
+import { money, type WaitlistRow } from '../../../api/client'
 
-export function Waitlist() {
+const labels = {
+  waiting: 'В очереди', offered: 'Предложена дата',
+  held: 'Ожидает оплаты', confirmed: 'Бронь подтверждена',
+}
+const weekdays = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+
+export function Waitlist({ requests }: { requests?: WaitlistRow[] }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
+  const term = search.trim().toLocaleLowerCase('ru')
+  const filtered = requests?.filter((row) =>
+    (status === 'all' || row.status === status) &&
+    [row.request_id, row.guest_id, row.service_name].some(value => value.toLocaleLowerCase('ru').includes(term)),
+  )
 
   return (
     <div className="fs-page">
@@ -17,10 +29,10 @@ export function Waitlist() {
 
       <div className="fs-waitlist-metrics">
         {[
-          'Активные запросы',
-          'Ожидают ответа',
-          'Выполненные запросы',
-        ].map((label) => (
+          ['Активные запросы', requests?.filter(row => row.status !== 'confirmed').length],
+          ['Ожидают ответа', requests?.filter(row => row.status === 'offered').length],
+          ['Выполненные запросы', requests?.filter(row => row.status === 'confirmed').length],
+        ].map(([label, count]) => (
           <article className="fs-metric-card" key={label}>
             <div className="fs-metric-top">
               <span className="fs-metric-label">
@@ -28,7 +40,7 @@ export function Waitlist() {
               </span>
               <Icon name="waitlist" size={19} />
             </div>
-            <div className="fs-metric-value">—</div>
+            <div className="fs-metric-value">{count ?? '—'}</div>
           </article>
         ))}
       </div>
@@ -49,7 +61,6 @@ export function Waitlist() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Поиск по запросам"
               aria-label="Поиск по запросам"
-              disabled
             />
           </div>
 
@@ -58,12 +69,9 @@ export function Waitlist() {
             value={status}
             onChange={(e) => setStatus(e.target.value)}
             aria-label="Статус запроса"
-            disabled
           >
             <option value="all">Все статусы</option>
-            <option value="waiting">Ожидает</option>
-            <option value="offered">Предложено</option>
-            <option value="completed">Выполнен</option>
+            {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </div>
 
@@ -78,19 +86,24 @@ export function Waitlist() {
                 <th>Статус</th>
               </tr>
             </thead>
+            <tbody>
+              {filtered?.map(({ request_id, guest_id, service_name, preferences, status }) => (
+                <tr key={request_id}>
+                  <td>{guest_id}<br/><small>{request_id}</small></td>
+                  <td>{service_name}{preferences.windows.map((w, index) => (
+                    <div key={index}>{w.weekdays.map(d => weekdays[d]).join(', ')} с {w.earliest_local}</div>
+                  ))}</td>
+                  <td>{preferences.group_size}</td><td>{money(preferences.budget_total_minor)}</td>
+                  <td>{labels[status]}</td>
+                </tr>
+              ))}
+            </tbody>
           </table>
         </div>
 
-        <div className="fs-empty fs-waitlist-empty">
-          <div className="fs-empty-icon">
-            <Icon name="waitlist" size={28} />
-          </div>
-          <strong>Данные пока недоступны</strong>
-          <p>
-            Здесь будут отображаться запросы клиентов
-            из листа ожидания.
-          </p>
-        </div>
+        {!filtered?.length && <div className="fs-empty" role="status">
+          {!requests ? 'Загружаем заявки…' : requests.length ? 'По этим условиям заявок нет.' : 'Лист ожидания пока пуст.'}
+        </div>}
       </section>
     </div>
   )

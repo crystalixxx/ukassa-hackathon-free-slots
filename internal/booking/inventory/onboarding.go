@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -29,11 +30,14 @@ type studioSetup struct {
 	AdminToken       string `json:"admin_token"`
 }
 type StudioProfile struct {
-	StudioID         string `json:"studio_id"`
-	Name             string `json:"name"`
-	Timezone         string `json:"timezone"`
-	PaymentProfileID string `json:"payment_profile_id"`
-	Configured       bool   `json:"configured"`
+	AcceptsDeposits     bool      `json:"accepts_deposits"`
+	StudioID            string    `json:"studio_id"`
+	Name                string    `json:"name"`
+	Timezone            string    `json:"timezone"`
+	PaymentProfileID    string    `json:"payment_profile_id"`
+	Configured          bool      `json:"configured"`
+	HasUpcomingSessions bool      `json:"has_upcoming_sessions"`
+	Services            []Service `json:"services"`
 }
 type Service struct {
 	ServiceID string `json:"service_id"`
@@ -83,13 +87,13 @@ func (i Inventory) registerOnboarding(mux *http.ServeMux, c *js.Compiler) {
 				return err
 			}
 			var err error
-			profile, err = readProfile(r.Context(), tx, id)
+			profile, err = i.readProfile(r.Context(), tx, id)
 			return err
 		})
 		respond(w, profile, err)
 	})
-	registerInput(mux, i, c, "PUT /studio/onboarding", false, importCatalog)
-	registerInput(mux, i, c, "POST /studio/guest-sessions", false, issueGuestSession)
+	registerInput(mux, i, c, "PUT /studio/onboarding", false, i.importCatalog)
+	registerInput(mux, i, c, "POST /studio/guest-sessions", false, i.issueGuestSession)
 	mux.HandleFunc("GET /studio/onboarding", i.authorized("/studio/onboarding", func(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 		p, err := i.Profile(r.Context(), a.StudioID)
 		respond(w, p, err)
@@ -107,14 +111,21 @@ type profileReader interface {
 
 // Profile is the Booking-side lookup for Checkout's studio-specific payment profile.
 func (i Inventory) Profile(ctx context.Context, studio string) (StudioProfile, error) {
-	return readProfile(ctx, i.DB, studio)
+	return i.readProfile(ctx, i.DB, studio)
 }
 
-func readProfile(ctx context.Context, db profileReader, id string) (StudioProfile, error) {
-	var p StudioProfile
+func (i Inventory) readProfile(ctx context.Context, db profileReader, id string) (StudioProfile, error) {
+	p := StudioProfile{AcceptsDeposits: i.acceptsDeposits(id)}
+	var services []byte
 	err := db.QueryRowContext(ctx, `SELECT st.id,COALESCE(st.display_name,st.id),st.timezone,COALESCE(st.payment_profile_id,''),
- EXISTS(SELECT FROM booking.sessions s WHERE s.studio_id=st.id AND s.service_id IS NOT NULL)
- FROM booking.inventory_studios st WHERE st.id=$1`, id).Scan(&p.StudioID, &p.Name, &p.Timezone, &p.PaymentProfileID, &p.Configured)
+ EXISTS(SELECT FROM booking.sessions s WHERE s.studio_id=st.id AND s.service_id IS NOT NULL),
+ EXISTS(SELECT FROM booking.sessions s WHERE s.studio_id=st.id AND s.service_id IS NOT NULL AND s.starts_at>statement_timestamp()),
+ (SELECT COALESCE(jsonb_agg(jsonb_build_object('service_id',svc.id,'name',COALESCE(svc.display_name,svc.id)) ORDER BY svc.id),'[]'::jsonb)
+  FROM booking.services svc WHERE svc.studio_id=st.id)
+ FROM booking.inventory_studios st WHERE st.id=$1`, id).Scan(&p.StudioID, &p.Name, &p.Timezone, &p.PaymentProfileID, &p.Configured, &p.HasUpcomingSessions, &services)
+	if err == nil {
+		err = json.Unmarshal(services, &p.Services)
+	}
 	return p, err
 }
 
@@ -188,7 +199,7 @@ func (in catalog) validate() error {
 	return nil
 }
 
-func importCatalog(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in catalog) (any, error) {
+func (i Inventory) importCatalog(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in catalog) (any, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
@@ -196,28 +207,64 @@ func importCatalog(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, 
 	if err != nil {
 		return nil, err
 	}
-	var same, occupied bool
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(onboarding_catalog=$2::jsonb,false), onboarding_catalog IS NOT NULL
- OR EXISTS(SELECT FROM booking.services WHERE studio_id=$1) OR EXISTS(SELECT FROM booking.sessions WHERE studio_id=$1)
- FROM booking.inventory_studios WHERE id=$1`, a.StudioID, string(body)).Scan(&same, &occupied)
+	var same, upcoming bool
+	var now time.Time
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(onboarding_catalog=$2::jsonb,false),
+ EXISTS(SELECT FROM booking.sessions WHERE studio_id=$1 AND service_id IS NOT NULL AND starts_at>statement_timestamp()), statement_timestamp()
+ FROM booking.inventory_studios WHERE id=$1`, a.StudioID, string(body)).Scan(&same, &upcoming, &now)
 	if err != nil {
 		return nil, err
 	}
 	if same {
-		return readProfile(ctx, tx, a.StudioID)
+		return i.readProfile(ctx, tx, a.StudioID)
 	}
-	if occupied {
+	if upcoming {
 		return nil, ErrCommandConflict
 	}
+	hasFuture := false
+	for _, s := range in.Sessions {
+		if s.StartsAt.After(now) {
+			hasFuture = true
+			break
+		}
+	}
+	if !hasFuture {
+		return nil, inputError("В расписании нужно хотя бы одно предстоящее занятие. Проверьте даты и часовой пояс.")
+	}
 	for _, s := range in.Services {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO booking.services(studio_id,id,display_name) VALUES($1,$2,$3)", a.StudioID, s.ServiceID, s.Name); err != nil {
+		var name string
+		err := tx.QueryRowContext(ctx, "SELECT COALESCE(display_name,id) FROM booking.services WHERE studio_id=$1 AND id=$2", a.StudioID, s.ServiceID).Scan(&name)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if _, err := tx.ExecContext(ctx, "INSERT INTO booking.services(studio_id,id,display_name) VALUES($1,$2,$3)", a.StudioID, s.ServiceID, s.Name); err != nil {
+				return nil, err
+			}
+		case err != nil:
 			return nil, err
+		case name != s.Name:
+			return nil, inputError(fmt.Sprintf("Идентификатор %s уже у услуги «%s». Для новой услуги укажите другой идентификатор.", s.ServiceID, name))
 		}
 	}
 	for _, s := range in.Sessions {
-		// Local source references can repeat across studios and across sessions for bookings.
 		id := a.StudioID + "." + s.Ref
-		_, err := tx.ExecContext(ctx, `INSERT INTO booking.sessions(id,studio_id,service_id,starts_at,capacity,price_per_seat,deposit_per_seat)
+		var previous time.Time
+		err := tx.QueryRowContext(ctx, "SELECT starts_at FROM booking.sessions WHERE id=$1 AND studio_id=$2", id, a.StudioID).Scan(&previous)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// This source reference has never been used.
+		case err != nil:
+			return nil, err
+		case s.StartsAt.Equal(previous):
+			// A repeated historical row must retain its cancellations and quota.
+			continue
+		case !s.StartsAt.After(now):
+			return nil, inputError("Для нового занятия в прошлом нужен отдельный идентификатор.")
+		default:
+			// The studio reused a historical reference for a new date. Keep the
+			// original session ID and its paid, manual and imported bookings intact.
+			id = a.StudioID + "." + rand.Text()
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO booking.sessions(id,studio_id,service_id,starts_at,capacity,price_per_seat,deposit_per_seat)
  VALUES($1,$2,$3,$4,$5,$6,$7)`, id, a.StudioID, s.ServiceID, s.StartsAt, s.Capacity, s.Price, s.Deposit)
 		if err != nil {
 			return nil, err
@@ -231,15 +278,15 @@ func importCatalog(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, 
 	if _, err := tx.ExecContext(ctx, "UPDATE booking.inventory_studios SET onboarding_catalog=$2 WHERE id=$1", a.StudioID, string(body)); err != nil {
 		return nil, err
 	}
-	return readProfile(ctx, tx, a.StudioID)
+	return i.readProfile(ctx, tx, a.StudioID)
 }
 
 type guestInvitation struct {
 	GuestID string `json:"guest_id"`
 }
 
-func issueGuestSession(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in guestInvitation) (any, error) {
-	p, err := readProfile(ctx, tx, a.StudioID)
+func (i Inventory) issueGuestSession(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in guestInvitation) (any, error) {
+	p, err := i.readProfile(ctx, tx, a.StudioID)
 	if err != nil {
 		return nil, err
 	}

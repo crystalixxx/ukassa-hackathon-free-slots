@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
 	"net/url"
 	"strings"
 	"time"
@@ -51,8 +52,15 @@ func (s *Service) lockOrder(ctx context.Context, tx *sql.Tx, id string) (order, 
 // RunDue runs a bounded batch. It can be called from multiple workers.
 // Network calls are made after the transaction that claims the work.
 func (s *Service) RunDue(ctx context.Context, limit int) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT booking_id FROM booking.checkout_invoices
-		WHERE due_at <= now() ORDER BY due_at,booking_id LIMIT $1`, limit)
+	// A worker can always expire a provably undispatched hold, even when
+	// the corresponding shop is offline. Network work belongs to its studio.
+	rows, err := s.db.QueryContext(ctx, `SELECT i.booking_id FROM booking.checkout_invoices i
+		JOIN booking.checkout_orders o ON o.id=i.booking_id
+		WHERE i.due_at <= now() AND o.status='AWAITING_PAYMENT'
+		AND (o.store_id=($2::jsonb ->> o.studio_id)
+		  OR (i.invoice_id IS NOT NULL AND $2::jsonb ? o.studio_id)
+		  OR (i.invoice_id IS NULL AND (i.issue_started_at IS NOT NULL OR o.hold_until<=now())))
+		ORDER BY i.due_at,i.booking_id LIMIT $1`, limit, s.storeBindings)
 	if err != nil {
 		return err
 	}
@@ -104,6 +112,9 @@ func (s *Service) processDue(ctx context.Context, id string) error {
 	now := time.Now().UTC()
 	switch {
 	case o.invoiceID.Valid:
+		if s.config.StudioStores[o.actor.StudioID] == "" {
+			return nil
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE booking.checkout_invoices SET due_at=$2 WHERE booking_id=$1`,
 			id, now.Add(s.config.CallTimeout+s.config.PollInterval)); err != nil {
 			return err
@@ -123,6 +134,9 @@ func (s *Service) processDue(ctx context.Context, id string) error {
 		}
 		return tx.Commit()
 	case o.InvoiceStatus == InvoiceIssuing:
+		if s.config.StudioStores[o.actor.StudioID] != o.store {
+			return nil
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE booking.checkout_invoices
 			SET issue_started_at=$2, due_at=$3 WHERE booking_id=$1`, id, now,
 			now.Add(s.config.CallTimeout+s.config.PollInterval)); err != nil {
@@ -138,10 +152,10 @@ func (s *Service) processDue(ctx context.Context, id string) error {
 }
 
 func (s *Service) createInvoice(ctx context.Context, o order) error {
-	provider := s.config.Providers[o.store]
+	provider := s.config.Providers[s.config.StudioStores[o.actor.StudioID]]
 	var invoice Invoice
 	err := ErrBeforeDispatch
-	if provider != nil {
+	if provider != nil && s.config.StudioStores[o.actor.StudioID] == o.store {
 		callCtx, cancel := context.WithTimeout(ctx, s.config.CallTimeout)
 		invoice, err = provider.CreateInvoice(callCtx, InvoiceRequest{
 			BookingID: o.ID, Quote: o.Quote, ExpiresAt: o.HoldUntil,
@@ -180,7 +194,7 @@ func (s *Service) recordInvoice(ctx context.Context, id string, invoice Invoice,
 			o.ID, minTime(o.HoldUntil, time.Now().Add(s.config.PollInterval))); err != nil {
 			return err
 		}
-	case callErr != nil || invoice.ID == "":
+	case callErr != nil || invoice.ID == "" || (invoice.BookingID != "" && invoice.BookingID != o.ID):
 		if err := s.scheduleReview(ctx, tx, o); err != nil {
 			return err
 		}
@@ -226,13 +240,19 @@ func safePaymentURL(value string) bool {
 }
 
 func (s *Service) verify(ctx context.Context, o order) error {
-	provider := s.config.Providers[o.store]
+	store := s.config.StudioStores[o.actor.StudioID]
+	provider := s.config.Providers[store]
 	var invoice Invoice
 	err := ErrPaymentService
 	if provider != nil {
 		callCtx, cancel := context.WithTimeout(ctx, s.config.CallTimeout)
 		invoice, err = provider.CheckInvoice(callCtx, o.invoiceID.String)
 		cancel()
+		// Legacy orders lack a reliable store identifier. The same check
+		// permits reads after a credential rotation, never issuing a new bill.
+		if store != o.store && invoice.BookingID != o.ID {
+			err = ErrInvoiceMismatch
+		}
 	}
 	return s.applyVerification(ctx, o, invoice, err)
 }
@@ -248,27 +268,40 @@ func (s *Service) applyVerification(ctx context.Context, checked order, invoice 
 	if err != nil {
 		return err
 	}
-	if o.Status != AwaitingPayment || o.invoiceID != checked.invoiceID {
+	if o.Status != AwaitingPayment || o.invoiceID != checked.invoiceID || o.store != checked.store {
 		return nil
 	}
-	switch {
-	case checkErr != nil || invoice.ID != o.invoiceID.String || !amountMatches(o, invoice.AmountMinor, invoice.Currency):
-		err = s.scheduleReview(ctx, tx, o)
-	case invoice.State == InvoicePaid && invoice.Payment != nil &&
-		invoice.Payment.Succeeded && invoice.Payment.ID != "" &&
-		amountMatches(o, invoice.Payment.AmountMinor, invoice.Payment.Currency):
-		err = s.finish(ctx, tx, o, invoice.Payment, "")
-	case invoice.State == InvoiceCanceled && invoice.Payment == nil:
-		err = s.finish(ctx, tx, o, nil, "invoice_canceled")
-	case invoice.State == InvoicePending && invoice.Payment == nil && time.Now().Before(o.HoldUntil):
-		err = s.keepPending(ctx, tx, o, invoice.URL)
-	default:
-		err = s.scheduleReview(ctx, tx, o)
+	// Only a provider-confirmed reference can move the persisted binding to
+	// a rotated shop credential. Never forward a create to that credential.
+	store := s.config.StudioStores[o.actor.StudioID]
+	if checkErr == nil && o.store != store && o.invoiceID.Valid && invoice.ID == o.invoiceID.String && invoice.BookingID == o.ID && amountMatches(o, invoice.AmountMinor, invoice.Currency) {
+		if err := bindVerifiedStore(ctx, tx, o, store); err != nil {
+			return err
+		}
 	}
-	if err != nil {
+	if err := s.applyInvoice(ctx, tx, o, invoice, checkErr); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Service) applyInvoice(ctx context.Context, tx *sql.Tx, o order, invoice Invoice, checkErr error) error {
+	switch {
+	case checkErr != nil || invoice.ID != o.invoiceID.String || !amountMatches(o, invoice.AmountMinor, invoice.Currency) || (invoice.BookingID != "" && invoice.BookingID != o.ID):
+		return s.scheduleReview(ctx, tx, o)
+	case invoice.State == InvoicePaid && invoice.Payment != nil &&
+		invoice.Payment.Succeeded && invoice.Payment.ID != "" &&
+		amountMatches(o, invoice.Payment.AmountMinor, invoice.Payment.Currency):
+		return s.finish(ctx, tx, o, invoice.Payment, "")
+	case invoice.State == InvoiceCanceled && (invoice.Payment == nil ||
+		(invoice.Payment.Canceled && !invoice.Payment.Succeeded && invoice.Payment.ID != "" &&
+			amountMatches(o, invoice.Payment.AmountMinor, invoice.Payment.Currency))):
+		return s.finish(ctx, tx, o, nil, "invoice_canceled")
+	case invoice.State == InvoicePending && invoice.Payment == nil && time.Now().Before(o.HoldUntil):
+		return s.keepPending(ctx, tx, o, invoice.URL)
+	default:
+		return s.scheduleReview(ctx, tx, o)
+	}
 }
 
 func (s *Service) keepPending(ctx context.Context, tx *sql.Tx, o order, paymentURL string) error {
@@ -281,7 +314,7 @@ func (s *Service) keepPending(ctx context.Context, tx *sql.Tx, o order, paymentU
 	_, err := tx.ExecContext(ctx, `UPDATE booking.checkout_invoices
 		SET payment_url=$2, status='PENDING', due_at=$3 WHERE booking_id=$1`,
 		o.ID, paymentURL, minTime(o.HoldUntil, time.Now().Add(s.config.PollInterval)))
-	if err != nil || o.invoiceURL == paymentURL {
+	if err != nil || (o.invoiceURL == paymentURL && o.InvoiceStatus == InvoicePending) {
 		return err
 	}
 	o.InvoiceStatus, o.invoiceURL = InvoicePending, paymentURL

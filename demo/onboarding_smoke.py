@@ -16,7 +16,7 @@ SERVICE = os.environ.get("SERVICE_TOKEN", "local-service")
 GUEST_ID = "pair"
 
 
-def connect_studio(zone, price, start):
+def connect_studio(zone, price, deposit, start):
     studio = "smoke-" + uuid4().hex
     admin = secrets.token_hex(32)
     setup = {"name": "Проверка акварели", "timezone": zone,
@@ -25,13 +25,13 @@ def connect_studio(zone, price, start):
     call(path, method="PUT", token=SERVICE, body=setup, expected=403)
     call(path, method="PUT", token=OPERATOR, body={**setup, "timezone": "Invalid/Zone"}, expected=400)
     profile = call(path, method="PUT", token=OPERATOR, body=setup)
-    assert profile["studio_id"] == studio and not profile["configured"]
+    assert profile["studio_id"] == studio and not profile["configured"] and not profile["accepts_deposits"]
     assert call(path, method="PUT", token=OPERATOR, body=setup) == profile
     call(path, method="PUT", token=OPERATOR, body={**setup, "payment_profile_id": "changed"}, expected=409)
 
     catalog = json.loads(Path(__file__).with_name("onboarding_catalog.json").read_text())
     session = catalog["sessions"][0]
-    session.update(starts_at=start.isoformat(), price_per_seat_minor=price)
+    session.update(starts_at=start.isoformat(), price_per_seat_minor=price, deposit_per_seat_minor=deposit)
     invalid = copy.deepcopy(catalog)
     invalid["sessions"][0]["capacity"] = 1
     call("/studio/onboarding", method="PUT", token=admin, body=invalid, expected=400)
@@ -57,13 +57,19 @@ def main():
     # Friday 17:00 UTC is 22:00 in Yekaterinburg and 20:00 in Moscow.
     now = datetime.now(timezone.utc)
     friday = (now + timedelta(days=(4 - now.weekday()) % 7 + 7)).replace(hour=17, minute=0, second=0, microsecond=0)
-    studio, admin, guest, catalog = connect_studio("Asia/Yekaterinburg", 180000, friday)
-    other, other_admin, other_guest, _ = connect_studio("Europe/Moscow", 250000, friday)
+    studio, admin, guest, catalog = connect_studio("Asia/Yekaterinburg", 180000, 0, friday)
+    other, other_admin, other_guest, _ = connect_studio("Europe/Moscow", 250000, 40000, friday)
     actor = {"X-Studio-ID": studio, "X-Guest-ID": GUEST_ID}
     prefs = {"service_id": "watercolor", "group_size": 2, "budget_total_minor": 500000,
              "windows": [{"weekdays": [5], "earliest_local": "21:00"}]}
     call("/internal/wait-requests", method="POST", token=SERVICE, headers=actor,
          body={"command_id": "join", "preferences": prefs})
+    def waitlist():
+        return call("/studio/waitlist", token=admin)["requests"]
+    row, = waitlist()
+    assert row["guest_id"] == GUEST_ID and row["preferences"] == prefs and row["status"] == "waiting"
+    assert call("/studio/waitlist", token=other_admin)["requests"] == []
+    call("/studio/waitlist", token=guest, expected=403)
     ctx = call("/internal/guest-context", token=SERVICE, headers=actor)
     assert ctx["timezone"] == "Asia/Yekaterinburg" and ctx["services"] == catalog["services"]
     session, = call("/studio/schedule", token=admin)["sessions"]
@@ -76,6 +82,13 @@ def main():
         call(path, method="POST", token=admin, body=command)
         if index == 0:
             assert not call("/internal/guest-context", token=SERVICE, headers=actor)["offers"]
+    quota = "/studio/sessions/" + session["session_id"] + "/quota"
+    assert not call("/guest/offers", token=guest)["offers"]
+    publish = {"action": "publish", "seats": 2, "command_id": "publish"}
+    call(quota, method="POST", token=other_admin, body=publish, expected=404)
+    call(quota, method="POST", token=guest, body=publish, expected=403)
+    for _ in range(2):
+        call(quota, method="POST", token=admin, body=publish)
     call("/studio/onboarding", method="PUT", token=admin, body=catalog)
     assert call("/studio/schedule", token=admin)["sessions"][0]["free_seats"] == 2
     changed = copy.deepcopy(catalog)
@@ -87,7 +100,10 @@ def main():
         time.sleep(0.1)
     card, = messages(guest)
     quote = card["offer"]
-    assert quote["session_id"] == session["session_id"] and quote["total_minor"] == 360000 and quote["deposit_minor"] == 80000
+    assert waitlist()[0]["status"] == "offered"
+    assert call("/guest/offers", token=guest)["offers"] == [quote]
+    assert call("/guest/offers", token=other_guest)["offers"] == []
+    assert quote["session_id"] == session["session_id"] and quote["total_minor"] == 360000 and quote["deposit_minor"] == 0
     assert messages(other_guest) == []
     call("/guest/messages", method="POST", token=guest, body={"message_id": "check", "text": "/offers"})
     assert messages(guest)[-1]["offer"] == quote
@@ -97,12 +113,30 @@ def main():
     command = {"command_id": "accept", "expected_version": quote["version"]}
     call(path, method="POST", token=other_guest, headers=actor, body=command, expected=404)
     booking = call(path, method="POST", token=guest, body=command)
-    assert booking["status"] == "AWAITING_PAYMENT"
+    assert booking["status"] == "CONFIRMED"
+    reserved_session, = call("/studio/schedule", token=admin)["sessions"]
+    assert reserved_session["free_seats"] == 0 and reserved_session["bookings"] == []
+    assert reserved_session["reservations"] == [{"booking_id": booking["booking_id"], "guest_id": GUEST_ID,
+                                                  "seats": 2, "status": "confirmed"}]
+    assert waitlist()[0]["status"] == "confirmed" and call("/guest/offers", token=guest)["offers"] == []
     call("/guest/bookings/" + booking["booking_id"], token=other_guest, expected=404)
     assert call("/guest/bookings/" + booking["booking_id"], token=guest) == booking
     assert call("/studio/schedule", token=other_admin)["sessions"] == [other_session]
     assert call("/studio/onboarding", token=other_admin)["payment_profile_id"] == other
-    print("OK: две студии, настройки магазинов, атомарный импорт, повторы, изоляция чатов и кабинетов, отмены и резерв")
+    other_actor = {"X-Studio-ID": other, "X-Guest-ID": GUEST_ID}
+    paid_prefs = {**prefs, "windows": [{"weekdays": [5], "earliest_local": "19:00"}]}
+    call("/internal/wait-requests", method="POST", token=SERVICE, headers=other_actor,
+         body={"command_id": "join", "preferences": paid_prefs})
+    for original in other_session["bookings"]:
+        call("/studio/bookings/" + original["booking_id"] + "/cancel", method="POST", token=other_admin,
+             body={"command_id": "cancel-" + original["booking_id"]})
+    call("/studio/sessions/" + other_session["session_id"] + "/quota", method="POST",
+         token=other_admin, body=publish)
+    assert call("/guest/offers", token=other_guest) == {"offers": [], "accepts_deposits": False}
+    assert call("/studio/waitlist", token=other_admin)["requests"][0]["status"] == "waiting"
+    paid_session, = call("/studio/schedule", token=other_admin)["sessions"]
+    assert paid_session["free_seats"] == 2 and paid_session["reservations"] == [] and messages(other_guest) == []
+    print("OK: два кабинета и чата, импорт, отмена, очередь без магазина и подтверждение без предоплаты")
 
 
 if __name__ == "__main__":

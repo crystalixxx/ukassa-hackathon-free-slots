@@ -21,15 +21,24 @@ func main() {
 	defer db.Close()
 	w := worker.Outbox{DB: db, Client: &http.Client{Timeout: 5 * time.Second}, Endpoint: platform.Env("AGENT_URL", "http://127.0.0.1:8082") + "/internal/events", Token: platform.ServiceToken()}
 	go w.Run(ctx)
-	inv := inventory.Inventory{DB: db}
+	inv := &inventory.Inventory{DB: db}
 	orders := checkout.New(db, inv)
 	if err := orders.EnablePayments(); err != nil {
 		log.Fatal(err)
 	}
+	inv.AcceptsDeposits = orders.AcceptsDeposits
 	go orders.RunPayments(ctx)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	reconcile := true
 	for {
+		if reconcile {
+			if err := inv.ReconcileWaiting(ctx); err != nil {
+				log.Printf("resume waiting requests: %v", err)
+			} else {
+				reconcile = false
+			}
+		}
 		if err := inv.RefreshDue(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("refresh offers: %v", err)
 		}

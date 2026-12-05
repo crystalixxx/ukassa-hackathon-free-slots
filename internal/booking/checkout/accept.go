@@ -33,8 +33,8 @@ func (c Checkout) accept(w http.ResponseWriter, r *http.Request, a platform.Acto
 		platform.Error(w, 409, "command_conflict", "Ключ уже использован для другой команды.")
 	case errors.Is(err, inventory.ErrOfferNotFound):
 		platform.Error(w, 404, "not_found", "Предложение не найдено.")
-	case errors.Is(err, core.ErrPaymentService):
-		platform.Error(w, 503, "payment_unavailable", "Для студии пока недоступна предоплата.")
+	case errors.Is(err, core.ErrPaymentService), errors.Is(err, inventory.ErrDepositsUnavailable):
+		platform.Error(w, 503, "payment_unavailable", "Студия пока не принимает предоплату. Ваша заявка остаётся в очереди.")
 	case errors.Is(err, inventory.ErrOfferExpired), errors.Is(err, core.ErrOfferExpired):
 		platform.Error(w, 409, "offer_expired", "Срок предложения истёк.")
 	case errors.Is(err, inventory.ErrStaleVersion):
@@ -85,7 +85,7 @@ func (c Checkout) acceptOffer(ctx context.Context, actor platform.Actor, offerID
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		b = BookingStatus{BookingID: rand.Text(), OfferID: offerID, Status: "AWAITING_PAYMENT"}
-		if err := c.holdAndRecord(ctx, tx, actor, b, input.ExpectedVersion); err != nil {
+		if err := c.holdAndRecord(ctx, tx, actor, &b, input.ExpectedVersion); err != nil {
 			return b, err
 		}
 	case err != nil:
@@ -100,7 +100,7 @@ func (c Checkout) acceptOffer(ctx context.Context, actor platform.Actor, offerID
 	return b, tx.Commit()
 }
 
-func (c Checkout) holdAndRecord(ctx context.Context, tx *sql.Tx, actor platform.Actor, b BookingStatus, version int) error {
+func (c Checkout) holdAndRecord(ctx context.Context, tx *sql.Tx, actor platform.Actor, b *BookingStatus, version int) error {
 	q, err := c.inventory.HoldOffer(ctx, tx, actor, b.OfferID, version, b.BookingID)
 	if err != nil {
 		return err
@@ -114,18 +114,30 @@ func (c Checkout) holdAndRecord(ctx context.Context, tx *sql.Tx, actor platform.
 	if err != nil {
 		return err
 	}
+	if q.DepositMinor == 0 {
+		if err := c.inventory.ConfirmHold(ctx, tx, b.BookingID); err != nil {
+			return err
+		}
+		b.Status = core.Confirmed
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO booking.orders
 		(id,studio_id,guest_id,offer_id,status,seats,total_minor,accepted_quote)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, b.BookingID, actor.StudioID, actor.GuestID, b.OfferID, b.Status, q.Seats, q.TotalMinor, string(snapshot))
 	if err != nil {
 		return err
 	}
-	if err := c.trackPayment(ctx, tx, actor, b.BookingID, q); err != nil {
-		return err
+	eventType := "BookingConfirmed"
+	var data any = b
+	if q.DepositMinor > 0 {
+		if err := c.trackPayment(ctx, tx, actor, b.BookingID, q); err != nil {
+			return err
+		}
+		eventType = "CheckoutAuthorized"
+		data = map[string]any{"booking_id": b.BookingID, "offer_id": b.OfferID, "deposit_minor": q.DepositMinor, "currency": q.Currency}
 	}
-	payload, err := json.Marshal(map[string]any{"booking_id": b.BookingID, "offer_id": b.OfferID, "deposit_minor": q.DepositMinor, "currency": q.Currency})
+	payload, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	return outbox.Append(ctx, tx, events.Event{EventID: rand.Text(), Type: "CheckoutAuthorized", StudioID: actor.StudioID, GuestID: actor.GuestID, AggregateID: b.BookingID, Version: 1, Payload: payload})
+	return outbox.Append(ctx, tx, events.Event{EventID: rand.Text(), Type: eventType, StudioID: actor.StudioID, GuestID: actor.GuestID, AggregateID: b.BookingID, Version: 1, Payload: payload})
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,6 +30,7 @@ var (
 	ErrOfferExpired    = errors.New("offer_expired")
 	ErrOfferVersion    = errors.New("offer_version_changed")
 	ErrNoSeats         = errors.New("no_seats")
+	ErrInvoiceMismatch = errors.New("invoice_mismatch")
 	ErrNotFound        = errors.New("not_found")
 	ErrPaymentService  = errors.New("payment_unavailable")
 )
@@ -61,6 +63,7 @@ type InvoiceRequest struct {
 }
 
 type Invoice struct {
+	BookingID   string
 	ID          string
 	State       string
 	AmountMinor int64
@@ -74,6 +77,7 @@ type Payment struct {
 	AmountMinor int64
 	Currency    string
 	Succeeded   bool
+	Canceled    bool
 }
 
 // StudioStores assigns each studio a store profile. A profile identifies one
@@ -87,10 +91,11 @@ type Config struct {
 }
 
 type Service struct {
-	db        *sql.DB
-	inventory InventoryPort
-	outbox    Outbox
-	config    Config
+	db            *sql.DB
+	inventory     InventoryPort
+	outbox        Outbox
+	config        Config
+	storeBindings string
 }
 
 func New(db *sql.DB, inventory InventoryPort, outbox Outbox, config Config) (*Service, error) {
@@ -108,7 +113,11 @@ func New(db *sql.DB, inventory InventoryPort, outbox Outbox, config Config) (*Se
 	}
 	config.StudioStores = maps.Clone(config.StudioStores)
 	config.Providers = maps.Clone(config.Providers)
-	return &Service{db: db, inventory: inventory, outbox: outbox, config: config}, nil
+	bindings, err := json.Marshal(config.StudioStores)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{db: db, inventory: inventory, outbox: outbox, config: config, storeBindings: string(bindings)}, nil
 }
 
 func (a Actor) valid() bool { return a.StudioID != "" && a.GuestID != "" }

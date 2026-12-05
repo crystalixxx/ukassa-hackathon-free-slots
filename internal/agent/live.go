@@ -50,13 +50,15 @@ func (h chat) liveTurn(w http.ResponseWriter, r *http.Request, actor platform.Ac
 		turnFailure(w, "Booking context", err)
 		return
 	}
+	draft := state.editableDraft(guest.Requests)
 	result, err := h.model.decide(ctx, map[string]any{
-		"state": state, "booking": guest, "has_booking": bookingID != "",
+		"state": draft, "booking": guest, "has_booking": bookingID != "",
 	}, history, text)
 	if err != nil {
 		turnFailure(w, "LLM", err)
 		return
 	}
+	state = draft
 	reply, err := h.execute(ctx, actor, id, result, guest, &state, bookingID)
 	if err != nil {
 		turnFailure(w, "Booking tool", err)

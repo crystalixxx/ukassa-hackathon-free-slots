@@ -6,6 +6,7 @@ export type StudioPage =
   | 'overview'
   | 'schedule'
   | 'waitlist'
+  | 'onboarding'
 
 interface NavItem {
   id: StudioPage
@@ -29,14 +30,17 @@ const navigation: NavItem[] = [
     label: 'Лист ожидания',
     icon: 'waitlist',
   },
+  { id: 'onboarding', label: 'Подключение', icon: 'store' },
 ]
 
 interface SidebarProps {
+  studioName?: string
+  guestChatAvailable: boolean
   page: StudioPage
   onNavigate: (page: StudioPage) => void
 }
 
-export function Sidebar({ page, onNavigate }: SidebarProps) {
+export function Sidebar({ page, studioName, guestChatAvailable, onNavigate }: SidebarProps) {
   return (
     <aside className="fs-sidebar">
       <a
@@ -54,7 +58,7 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
         </div>
 
         <div className="fs-workspace-info">
-          <strong>Демостудия</strong>
+          <strong>{studioName ?? 'Студия'}</strong>
           <span>Кабинет студии</span>
         </div>
       </div>
@@ -87,15 +91,19 @@ export function Sidebar({ page, onNavigate }: SidebarProps) {
       </nav>
 
       <div className="fs-sidebar-bottom">
-        <a
-          href="/"
+        {guestChatAvailable ? <a
+          href="/chat"
           className="fs-nav-item"
           title="Чат гостя"
         >
           <Icon name="chat" size={19} />
           <span>Чат гостя</span>
           <Icon name="external" size={14} />
-        </a>
+        </a> : <button type="button" className="fs-nav-item" title="Пригласить гостя"
+          onClick={() => onNavigate('onboarding')}>
+          <Icon name="chat" size={19} />
+          <span>Пригласить гостя</span>
+        </button>}
 
         <div className="fs-profile">
           <div className="fs-avatar">А</div>

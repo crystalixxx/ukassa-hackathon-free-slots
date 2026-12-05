@@ -142,11 +142,16 @@
                     "next_cursor": {
                       "type": "string",
                       "description": "Курсор последнего доставленного сообщения. На пустой странице сохраняет after, а в начале пустой истории равен пустой строке."
+                    },
+                    "chat_available": {
+                      "type": "boolean",
+                      "description": "Для произвольного текста подключён ИИ-агент."
                     }
                   },
                   "required": [
                     "messages",
-                    "next_cursor"
+                    "next_cursor",
+                    "chat_available"
                   ],
                   "additionalProperties": false
                 },
@@ -189,7 +194,8 @@
                       }
                     }
                   ],
-                  "next_cursor": "msg-inv-01"
+                  "next_cursor": "msg-inv-01",
+                  "chat_available": true
                 }
               }
             }
@@ -351,13 +357,18 @@
                         "$ref": "#/components/schemas/StudioService"
                       },
                       "minItems": 0
+                    },
+                    "accepts_deposits": {
+                      "type": "boolean",
+                      "description": "Для этой студии подключён приём предоплаты."
                     }
                   },
                   "required": [
                     "timezone",
                     "requests",
                     "offers",
-                    "services"
+                    "services",
+                    "accepts_deposits"
                   ],
                   "additionalProperties": false
                 },
@@ -404,7 +415,8 @@
                       "service_id": "wheel",
                       "name": "Гончарный круг"
                     }
-                  ]
+                  ],
+                  "accepts_deposits": true
                 }
               }
             }
@@ -615,6 +627,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
           }
         },
         "parameters": [
@@ -756,6 +771,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
           }
         },
         "requestBody": {
@@ -860,6 +878,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
           }
         },
         "requestBody": {
@@ -993,6 +1014,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
           }
         },
         "parameters": [
@@ -1110,6 +1134,9 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
           }
         },
         "parameters": [
@@ -1479,7 +1506,8 @@
                           },
                           "free_seats": {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "description": "Свободно для ручной записи, возврата или резерва гостем внутри выделенной квоты."
                           },
                           "bookings": {
                             "type": "array",
@@ -1493,6 +1521,10 @@
                                 "seats": {
                                   "type": "integer",
                                   "minimum": 1
+                                },
+                                "guest_name": {
+                                  "type": "string",
+                                  "description": "Имя гостя при ручной записи из квоты."
                                 }
                               },
                               "required": [
@@ -1501,13 +1533,75 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "reservations": {
+                            "type": "array",
+                            "description": "Места, занятые гостями из листа ожидания",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "booking_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "guest_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "seats": {
+                                  "type": "integer",
+                                  "minimum": 1
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "held",
+                                    "confirmed"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "booking_id",
+                                "guest_id",
+                                "seats",
+                                "status"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "service_name": {
+                            "type": "string"
+                          },
+                          "published_seats": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Всего мест, выделенных FreeSlot, включая занятые."
+                          },
+                          "publishable_seats": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Сколько ещё можно передать с учётом вместимости и исходных записей."
+                          },
+                          "price_per_seat_minor": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "deposit_per_seat_minor": {
+                            "type": "integer",
+                            "minimum": 0
                           }
                         },
                         "required": [
                           "session_id",
                           "starts_at",
                           "free_seats",
-                          "bookings"
+                          "bookings",
+                          "reservations",
+                          "service_name",
+                          "published_seats",
+                          "publishable_seats",
+                          "price_per_seat_minor",
+                          "deposit_per_seat_minor"
                         ],
                         "additionalProperties": false
                       }
@@ -1533,7 +1627,13 @@
                           "booking_id": "seed-2",
                           "seats": 1
                         }
-                      ]
+                      ],
+                      "reservations": [],
+                      "service_name": "Гончарный круг",
+                      "published_seats": 0,
+                      "publishable_seats": 0,
+                      "price_per_seat_minor": 250000,
+                      "deposit_per_seat_minor": 50000
                     }
                   ]
                 }
@@ -2030,6 +2130,952 @@
           }
         }
       }
+    },
+    "/internal/offers/{id}/decline": {
+      "post": {
+        "operationId": "decline_offer_for_guest",
+        "summary": "Отклонить предложение по просьбе гостя",
+        "x-owner": 1,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "offer_expired": {
+                    "value": {
+                      "code": "offer_expired",
+                      "message": "Срок предложения истёк."
+                    }
+                  },
+                  "stale_version": {
+                    "value": {
+                      "code": "stale_version",
+                      "message": "Условия предложения изменились."
+                    }
+                  },
+                  "command_conflict": {
+                    "value": {
+                      "code": "command_conflict",
+                      "message": "Этот ключ уже использован для другой команды."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "expected_version"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-decline",
+                "expected_version": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "/studio/waitlist": {
+      "get": {
+        "operationId": "get_studio_waitlist",
+        "summary": "Заявки студии в порядке очереди",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние заявок",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StudioWaitRequest"
+                      }
+                    }
+                  },
+                  "required": [
+                    "requests"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/guest/offers": {
+      "get": {
+        "operationId": "get_guest_offers",
+        "summary": "Действующие предложения гостя",
+        "x-owner": 1,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие предложения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Quote"
+                      }
+                    },
+                    "accepts_deposits": {
+                      "type": "boolean",
+                      "description": "Для этой студии подключён приём предоплаты."
+                    }
+                  },
+                  "required": [
+                    "offers",
+                    "accepts_deposits"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/studio/sessions/{id}/quota": {
+      "post": {
+        "operationId": "change_studio_session_quota",
+        "summary": "Передать места FreeSlot, вернуть в расписание студии или записать гостя вручную",
+        "x-owner": 4,
+        "tags": [
+          "Кабинет студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "booking_id": {
+                      "type": "string",
+                      "description": "Идентификатор созданной ручной записи."
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "publish",
+                      "book",
+                      "withdraw"
+                    ]
+                  },
+                  "seats": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "guest_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "action",
+                  "seats"
+                ],
+                "if": {
+                  "properties": {
+                    "action": {
+                      "const": "book"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "guest_name"
+                  ]
+                },
+                "else": {
+                  "not": {
+                    "required": [
+                      "guest_name"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "command_id": "publish-01",
+                "action": "publish",
+                "seats": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guest/wait-requests": {
+      "get": {
+        "operationId": "guest_waitlist",
+        "summary": "Мои заявки, доступные услуги и состояние предложений",
+        "x-owner": 1,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие предложения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestWaitlist"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_guest_wait_request",
+        "summary": "Вступить в лист ожидания",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitRequest"
+                },
+                "example": {
+                  "request_id": "req-01",
+                  "version": 1,
+                  "preferences": {
+                    "service_id": "wheel",
+                    "group_size": 2,
+                    "budget_total_minor": 600000,
+                    "windows": [
+                      {
+                        "weekdays": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5
+                        ],
+                        "earliest_local": "19:00"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "preferences": {
+                    "$ref": "#/components/schemas/Preferences"
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "preferences"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-wait-01",
+                "preferences": {
+                  "service_id": "wheel",
+                  "group_size": 2,
+                  "budget_total_minor": 600000,
+                  "windows": [
+                    {
+                      "weekdays": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5
+                      ],
+                      "earliest_local": "19:00"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guest/wait-requests/{id}": {
+      "patch": {
+        "operationId": "update_guest_wait_request",
+        "summary": "Изменить пожелания своей заявки",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitRequest"
+                },
+                "example": {
+                  "request_id": "req-01",
+                  "version": 2,
+                  "preferences": {
+                    "service_id": "wheel",
+                    "group_size": 2,
+                    "budget_total_minor": 600000,
+                    "windows": [
+                      {
+                        "weekdays": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5
+                        ],
+                        "earliest_local": "19:00"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "preferences": {
+                    "$ref": "#/components/schemas/Preferences"
+                  },
+                  "decline_offer_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "expected_version",
+                  "preferences"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-change",
+                "expected_version": 1,
+                "preferences": {
+                  "service_id": "wheel",
+                  "group_size": 2,
+                  "budget_total_minor": 600000,
+                  "windows": [
+                    {
+                      "weekdays": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5
+                      ],
+                      "earliest_local": "19:00"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/guest/waitlist/leave": {
+      "post": {
+        "operationId": "guest_leave_waitlist",
+        "summary": "Выйти из листа ожидания, сохранив оформленные брони",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "offer_expired": {
+                    "value": {
+                      "code": "offer_expired",
+                      "message": "Срок предложения истёк."
+                    }
+                  },
+                  "stale_version": {
+                    "value": {
+                      "code": "stale_version",
+                      "message": "Условия предложения изменились."
+                    }
+                  },
+                  "command_conflict": {
+                    "value": {
+                      "code": "command_conflict",
+                      "message": "Этот ключ уже использован для другой команды."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "command_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/waitlist/leave": {
+      "post": {
+        "operationId": "internal_leave_waitlist",
+        "summary": "Выйти из листа ожидания, сохранив оформленные брони",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "offer_expired": {
+                    "value": {
+                      "code": "offer_expired",
+                      "message": "Срок предложения истёк."
+                    }
+                  },
+                  "stale_version": {
+                    "value": {
+                      "code": "stale_version",
+                      "message": "Условия предложения изменились."
+                    }
+                  },
+                  "command_conflict": {
+                    "value": {
+                      "code": "command_conflict",
+                      "message": "Этот ключ уже использован для другой команды."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "command_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/studio/payment-reviews": {
+      "get": {
+        "tags": [
+          "Кабинет студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "x-owner": 3,
+        "operationId": "get_studio_payment_reviews",
+        "summary": "Счета студии, требующие сверки",
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviews": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StudioPaymentReview"
+                      }
+                    }
+                  },
+                  "required": [
+                    "reviews"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/studio/bookings/{id}/reconcile-invoice": {
+      "post": {
+        "tags": [
+          "Кабинет студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "x-owner": 3,
+        "operationId": "reconcile_studio_invoice",
+        "summary": "Сверить счёт по данным платёжного провайдера",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "invoice_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "invoice_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Счёт и бронь не совпадают",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2418,7 +3464,10 @@
               "payment_unavailable",
               "not_implemented",
               "internal_error",
-              "unavailable"
+              "unavailable",
+              "invoice_mismatch",
+              "quota_unavailable",
+              "agent_unavailable"
             ]
           },
           "message": {
@@ -2695,8 +3744,22 @@
           "payment_profile_id": {
             "type": "string"
           },
+          "has_upcoming_sessions": {
+            "type": "boolean",
+            "description": "Есть хотя бы одно предстоящее занятие. После последнего занятия разрешена загрузка нового расписания."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioService"
+            }
+          },
           "configured": {
             "type": "boolean"
+          },
+          "accepts_deposits": {
+            "type": "boolean",
+            "description": "Для этой студии подключён приём предоплаты."
           }
         },
         "required": [
@@ -2704,7 +3767,10 @@
           "name",
           "timezone",
           "payment_profile_id",
-          "configured"
+          "configured",
+          "has_upcoming_sessions",
+          "services",
+          "accepts_deposits"
         ],
         "additionalProperties": false
       },
@@ -2883,6 +3949,156 @@
           "studio_id",
           "guest_id",
           "guest_token"
+        ],
+        "additionalProperties": false
+      },
+      "StudioWaitRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "guest_id": {
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "offered",
+              "held",
+              "confirmed"
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "guest_id",
+          "service_name",
+          "preferences",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "GuestOfferState": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "expired",
+              "declined",
+              "replaced",
+              "stale",
+              "held",
+              "confirmed",
+              "released",
+              "left",
+              "payment_unavailable"
+            ]
+          },
+          "booking_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "offer_id",
+          "request_id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "GuestWaitlist": {
+        "type": "object",
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioService"
+            }
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitRequest"
+            }
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offer_states": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuestOfferState"
+            }
+          },
+          "can_leave": {
+            "type": "boolean",
+            "description": "Есть запрос на подбор, в том числе с временным резервом."
+          }
+        },
+        "required": [
+          "services",
+          "requests",
+          "timezone",
+          "offer_states",
+          "can_leave"
+        ],
+        "additionalProperties": false
+      },
+      "StudioPaymentReview": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "guest_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "invoice_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          }
+        },
+        "required": [
+          "booking_id",
+          "guest_id",
+          "session_id",
+          "amount_minor",
+          "currency"
         ],
         "additionalProperties": false
       }

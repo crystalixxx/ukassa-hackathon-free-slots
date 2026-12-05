@@ -10,6 +10,8 @@ function session(role: 'studio' | 'guest') {
   const invitation = fragment.get(role + '_token')
   if (invitation) {
     sessionStorage.setItem(key, invitation)
+    // Guest invitations issued before the chat moved to /chat used the root URL.
+    if (role === 'guest' && url.pathname === '/') url.pathname = '/chat'
     fragment.delete(role + '_token')
     url.hash = fragment.toString()
     window.history.replaceState(window.history.state, '', url)
@@ -24,8 +26,12 @@ export type Quote = components['schemas']['Quote']
 export type Booking = components['schemas']['BookingStatus']
 export type Schedule =
   operations['get_studio_schedule']['responses'][200]['content']['application/json']
+export type PaymentReview = components['schemas']['StudioPaymentReview']
 export type Results =
   operations['get_studio_results']['responses'][200]['content']['application/json']
+export type WaitlistRow = components['schemas']['StudioWaitRequest']
+export type StudioProfile = components['schemas']['StudioProfile']
+export type Catalog = components['schemas']['OnboardingCatalog']
 
 export function checked<T>(result: {
   data?: T
@@ -48,12 +54,12 @@ export function money(minor: number): string {
     maximumFractionDigits: 2,
   }).format(minor / 100)
 }
-export const date = (value: string) =>
+export const date = (value: string, timeZone = 'Europe/Moscow') =>
   new Intl.DateTimeFormat('ru-RU', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: 'Europe/Moscow',
+    timeZone,
   }).format(new Date(value))

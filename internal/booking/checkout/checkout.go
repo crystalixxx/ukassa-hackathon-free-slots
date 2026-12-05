@@ -35,6 +35,9 @@ func (c Checkout) Results(ctx context.Context, studio string) (Results, error) {
 	return r, err
 }
 func (c Checkout) Register(mux *http.ServeMux) {
+	admins := platform.DatabaseSessions(c.db, platform.StudioRole)
+	mux.HandleFunc("GET /studio/payment-reviews", platform.WithSession(platform.StudioRole, admins, c.reviewList))
+	mux.HandleFunc("POST /studio/bookings/{id}/reconcile-invoice", platform.WithSession(platform.StudioRole, admins, c.reconcile))
 	guests := platform.DatabaseSessions(c.db, platform.GuestRole)
 	mux.HandleFunc("GET /guest/bookings/{id}", platform.WithSession(platform.GuestRole, guests, c.status))
 	mux.HandleFunc("POST /guest/offers/{id}/accept", platform.WithSession(platform.GuestRole, guests, c.accept))

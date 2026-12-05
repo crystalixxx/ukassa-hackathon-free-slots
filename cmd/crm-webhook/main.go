@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-var validBooking = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+// Imported original bookings use studio.session_ref.booking_ref.
+const bookingRef = `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`
+
+var validBooking = regexp.MustCompile(`^([A-Za-z0-9_-]{1,128}|` + bookingRef + `(\.` + bookingRef + `){2})$`)
 
 func main() {
 	token := strings.TrimSpace(os.Getenv("CRM_WEBHOOK_TOKEN"))

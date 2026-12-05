@@ -109,6 +109,7 @@ func TestBookingHTTPTools(t *testing.T) {
 			_, e := c.SwitchOffer(ctx, actor, SwitchOffer{"k", "o", 1, Option{SessionID: "sat", StartsAt: "2026-12-12T14:00:00Z", Seats: 2, TotalMinor: 540000, DepositMinor: 100000, Currency: "RUB"}})
 			return e
 		}},
+		{"POST", "/internal/offers/o%2Fx/decline", `{"command_id":"k","expected_version":2}`, `{"ok":true}`, func() error { return c.DeclineOffer(ctx, actor, "o/x", "k", 2) }},
 		{"POST", "/internal/tools/issue_deposit_invoice", `{"booking_id":"b","command_id":"k"}`, `{"state":"PENDING"}`, func() error { _, e := c.IssueDepositInvoice(ctx, actor, "b", "k"); return e }},
 		{"POST", "/internal/tools/check_deposit_invoice", `{"booking_id":"b"}`, `{"state":"PAID"}`, func() error {
 			out, e := c.CheckDepositInvoice(ctx, actor, "b")

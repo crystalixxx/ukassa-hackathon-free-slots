@@ -65,7 +65,7 @@ func (h chat) receive(w http.ResponseWriter, r *http.Request) {
 		actor := platform.Actor{StudioID: e.StudioID, GuestID: e.GuestID}
 		_, err := h.tools.IssueDepositInvoice(ctx, actor, e.AggregateID, e.EventID)
 		var failure *BookingError
-		if err != nil && !(errors.As(err, &failure) && (failure.Status == http.StatusNotImplemented || failure.Status == http.StatusNotFound)) {
+		if err != nil && !(errors.As(err, &failure) && failure.Status == http.StatusNotFound) {
 			platform.Error(w, 503, "payment_unavailable", "Не удалось запланировать выпуск счёта.")
 			return
 		}

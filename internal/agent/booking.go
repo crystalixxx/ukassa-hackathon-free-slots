@@ -16,15 +16,18 @@ type BookingTools interface {
 	UpdateWaitRequest(context.Context, platform.Actor, string, UpdateWaitRequest) (WaitRequest, error)
 	SearchAlternatives(context.Context, platform.Actor, SearchAlternatives) ([]Option, error)
 	SwitchOffer(context.Context, platform.Actor, SwitchOffer) (inventory.Quote, error)
+	LeaveWaitlist(ctx context.Context, actor platform.Actor, commandID string) error
+	DeclineOffer(ctx context.Context, actor platform.Actor, offerID, commandID string, version int) error
 	IssueDepositInvoice(ctx context.Context, actor platform.Actor, bookingID, commandID string) (checkout.Invoice, error)
 	CheckDepositInvoice(ctx context.Context, actor platform.Actor, bookingID string) (checkout.Invoice, error)
 }
 
 type GuestContext struct {
-	Services []inventory.Service `json:"services"`
-	Timezone string              `json:"timezone"`
-	Requests []WaitRequest       `json:"requests"`
-	Offers   []inventory.Quote   `json:"offers"`
+	AcceptsDeposits bool                `json:"accepts_deposits"`
+	Services        []inventory.Service `json:"services"`
+	Timezone        string              `json:"timezone"`
+	Requests        []WaitRequest       `json:"requests"`
+	Offers          []inventory.Quote   `json:"offers"`
 }
 type Window = inventory.Window
 type Preferences = inventory.Preferences

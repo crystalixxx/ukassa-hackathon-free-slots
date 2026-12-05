@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -35,11 +37,32 @@ func (list *windowList) UnmarshalJSON(raw []byte) error {
 }
 
 type turnState struct {
-	Draft     draft            `json:"draft"`
-	RequestID string           `json:"request_id,omitempty"`
-	Awaiting  string           `json:"awaiting,omitempty"`
-	Offer     *inventory.Quote `json:"offer,omitempty"`
-	Options   []Option         `json:"options,omitempty"`
+	Draft          draft            `json:"draft"`
+	RequestID      string           `json:"request_id,omitempty"`
+	RequestVersion int              `json:"request_version,omitempty"`
+	Awaiting       string           `json:"awaiting,omitempty"`
+	Offer          *inventory.Quote `json:"offer,omitempty"`
+	Options        []Option         `json:"options,omitempty"`
+}
+
+// Booking omits requests that have already led to a hold or a confirmation.
+// Only an unfinished draft or an editable request can supply the next draft's preferences.
+func (s turnState) editableDraft(requests []WaitRequest) turnState {
+	for _, req := range requests {
+		if req.RequestID == s.RequestID && (s.RequestVersion == req.Version || req.Version == 0) {
+			return s
+		}
+		if req.RequestID == s.RequestID || (s.RequestID == "" && len(requests) == 1) {
+			p := req.Preferences
+			return turnState{RequestID: req.RequestID, RequestVersion: req.Version, Offer: s.Offer, Options: s.Options, Draft: draft{
+				ServiceID: p.ServiceID, GroupSize: p.GroupSize, BudgetMinor: p.BudgetTotalMinor, BudgetScope: "total", Windows: p.Windows,
+			}}
+		}
+	}
+	if s.RequestID == "" {
+		return s
+	}
+	return turnState{}
 }
 
 type decision struct {
@@ -49,6 +72,7 @@ type decision struct {
 	Window           Window `json:"window"`
 	BudgetTotalMinor int64  `json:"budget_total_minor"`
 	Option           int    `json:"option"`
+	OfferID          string `json:"offer_id"`
 }
 
 func validWindows(windows []Window) bool {
@@ -141,17 +165,23 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 			if err != nil {
 				return reply, err
 			}
-			state.RequestID = req.RequestID
+			state.RequestID, state.RequestVersion = req.RequestID, req.Version
 			reply.Text = "Заявка в листе ожидания. Когда освободятся подходящие места, предложение появится здесь."
+			if !guest.AcceptsDeposits {
+				reply.Text += " Пока студия предлагает только занятия без предоплаты."
+			}
 			return reply, nil
 		}
 		for _, current := range guest.Requests {
 			if current.RequestID != state.RequestID {
 				continue
 			}
-			_, err := h.tools.UpdateWaitRequest(ctx, a, current.RequestID, UpdateWaitRequest{
+			updated, err := h.tools.UpdateWaitRequest(ctx, a, current.RequestID, UpdateWaitRequest{
 				CommandID: id, ExpectedVersion: current.Version, Preferences: p,
 			})
+			if err == nil {
+				state.RequestVersion = updated.Version
+			}
 			reply.Text = "Обновили условия заявки в листе ожидания."
 			return reply, err
 		}
@@ -169,6 +199,11 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		options, err := h.tools.SearchAlternatives(ctx, a, SearchAlternatives{
 			OfferID: quote.OfferID, GroupSize: quote.Seats, Window: result.Window,
 		})
+		if isUnavailableChoice(err) {
+			state.Offer, state.Options = nil, nil
+			reply.Text = "Исходное предложение уже недоступно. Проверьте актуальные предложения в чате."
+			break
+		}
 		if err != nil {
 			return reply, err
 		}
@@ -219,11 +254,40 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		}
 		_, err := h.tools.SwitchOffer(ctx, a, SwitchOffer{CommandID: id, OfferID: quote.OfferID,
 			ExpectedVersion: quote.Version, ChosenOption: state.Options[result.Option-1]})
+		if isUnavailableChoice(err) {
+			state.Offer, state.Options = nil, nil
+			reply.Text = "Выбранный вариант уже недоступен на показанных условиях. Можно повторить поиск или выбрать действующее предложение в чате."
+			break
+		}
 		if err != nil {
 			return reply, err
 		}
 		state.Offer, state.Options = nil, nil
 		reply.Text = "Студия подтвердила доступность выбранного занятия. Новое предложение появится в чате."
+	case "leave":
+		if err := h.tools.LeaveWaitlist(ctx, a, id); err != nil {
+			return reply, err
+		}
+		*state = turnState{}
+		reply.Text = "Вы вышли из листа ожидания. Оформленные брони сохраняются."
+	case "decline":
+		offer := activeQuote(guest.Offers, result.OfferID)
+		if offer == nil || result.OfferID == "" {
+			reply.Text = "Уточните, от какого действующего предложения вы хотите отказаться."
+			break
+		}
+		if err := h.tools.DeclineOffer(ctx, a, offer.OfferID, id, offer.Version); err != nil {
+			var failure *BookingError
+			if errors.As(err, &failure) && (failure.Status == http.StatusNotFound || failure.Status == http.StatusConflict) {
+				reply.Text = "Это предложение уже изменилось или истекло."
+				break
+			}
+			return reply, err
+		}
+		if state.Offer != nil && state.Offer.OfferID == offer.OfferID {
+			state.Offer, state.Options = nil, nil
+		}
+		reply.Text = "Отклонили предложенную дату. Ваша заявка остаётся в листе ожидания."
 	case "payment":
 		if bookingID == "" {
 			reply.Text = "В чате ещё нет брони со счётом."
@@ -231,6 +295,12 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		}
 		invoice, err := h.tools.CheckDepositInvoice(ctx, a, bookingID)
 		if err != nil {
+			var failure *BookingError
+			if errors.As(err, &failure) && (failure.Status == http.StatusNotFound || failure.Status == http.StatusNotImplemented) {
+				reply.BookingID = bookingID
+				reply.Text = "Для этой брони нет доступного счёта. Статус брони показан в карточке."
+				break
+			}
 			return reply, err
 		}
 		reply.BookingID = bookingID
@@ -251,4 +321,9 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		}
 	}
 	return reply, nil
+}
+
+func isUnavailableChoice(err error) bool {
+	var failure *BookingError
+	return errors.As(err, &failure) && (failure.Status == http.StatusNotFound || failure.Code == "stale_version" || failure.Code == "places_unavailable" || failure.Code == "offer_expired" || failure.Code == "payment_unavailable")
 }

@@ -24,8 +24,8 @@ type searchInput struct {
 	GroupSize int    `json:"group_size"`
 }
 
-func search(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, input searchInput) (any, error) {
-	o, err := activeOffer(ctx, tx, a, input.OfferID, 0)
+func (i Inventory) search(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, input searchInput) (any, error) {
+	o, err := i.activeOffer(ctx, tx, a, input.OfferID, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -36,8 +36,8 @@ func search(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, input s
 	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.starts_at,s.price_per_seat,s.deposit_per_seat FROM booking.sessions s
  JOIN booking.inventory_studios st ON st.id=s.studio_id JOIN booking.inventory_availability v ON v.id=s.id
  WHERE s.studio_id=$1 AND s.service_id=$2 AND s.id<>$3 AND s.starts_at>statement_timestamp()
- AND v.free-v.offered >= $4 AND booking.in_window($5::jsonb,s.starts_at AT TIME ZONE st.timezone) ORDER BY s.starts_at,s.id`,
-		a.StudioID, o.service, o.SessionID, input.GroupSize, string(window))
+ AND (s.deposit_per_seat=0 OR $6) AND v.free-v.offered >= $4 AND booking.in_window($5::jsonb,s.starts_at AT TIME ZONE st.timezone) ORDER BY s.starts_at,s.id`,
+		a.StudioID, o.service, o.SessionID, input.GroupSize, string(window), i.acceptsDeposits(a.StudioID))
 	if err != nil {
 		return nil, err
 	}
@@ -60,8 +60,8 @@ type switchInput struct {
 	Chosen          Option `json:"chosen_option"`
 }
 
-func switchOffer(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, input switchInput) (any, error) {
-	o, err := activeOffer(ctx, tx, a, input.OfferID, input.ExpectedVersion)
+func (i Inventory) switchOffer(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, input switchInput) (any, error) {
+	o, err := i.activeOffer(ctx, tx, a, input.OfferID, input.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +75,9 @@ func switchOffer(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in
 	}
 	if err != nil {
 		return nil, err
+	}
+	if s.deposit > 0 && !i.acceptsDeposits(a.StudioID) {
+		return nil, ErrDepositsUnavailable
 	}
 	if s.service != o.service || s.free-s.offered < chosen.Seats {
 		return nil, ErrPlacesUnavailable
@@ -102,7 +105,7 @@ func switchOffer(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in
 	if err != nil {
 		return nil, err
 	}
-	return q, matchStudio(ctx, tx, a.StudioID)
+	return q, i.matchStudio(ctx, tx, a.StudioID)
 }
 
 func closeOffer(ctx context.Context, tx *sql.Tx, id, status string) error {
@@ -122,13 +125,13 @@ type declineInput struct {
 	ExpectedVersion int    `json:"expected_version"`
 }
 
-func decline(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, input declineInput) (any, error) {
-	o, err := activeOffer(ctx, tx, a, id, input.ExpectedVersion)
+func (i Inventory) decline(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, input declineInput) (any, error) {
+	o, err := i.activeOffer(ctx, tx, a, id, input.ExpectedVersion)
 	if err != nil {
 		return nil, err
 	}
 	if err := closeOffer(ctx, tx, o.OfferID, "declined"); err != nil {
 		return nil, err
 	}
-	return map[string]bool{"ok": true}, matchStudio(ctx, tx, a.StudioID)
+	return map[string]bool{"ok": true}, i.matchStudio(ctx, tx, a.StudioID)
 }

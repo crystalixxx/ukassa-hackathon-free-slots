@@ -10,6 +10,7 @@ import { MetricCard } from '../components/MetricCard'
 import { Icon } from '../components/Icon'
 
 interface OverviewProps {
+  timezone?: string
   results?: Results
   schedule?: Schedule
   onOpenSchedule: () => void
@@ -17,11 +18,12 @@ interface OverviewProps {
 
 export function Overview({
   results,
+  timezone,
   schedule,
   onOpenSchedule,
 }: OverviewProps) {
   const sessions = (schedule?.sessions ?? [])
-    .filter((s) => s.free_seats > 0)
+    .filter((s) => s.free_seats > 0 && Date.parse(s.starts_at) > Date.now())
     .sort(
       (a, b) =>
         new Date(a.starts_at).getTime() -
@@ -33,7 +35,7 @@ export function Overview({
     <div className="fs-page">
       <div className="fs-page-heading">
         <h1>Обзор</h1>
-        <p>Результаты повторного заполнения свободных мест</p>
+        <p>Результаты бронирований через гостевой чат</p>
       </div>
 
       <div className="fs-metrics-grid">
@@ -41,14 +43,14 @@ export function Overview({
           label="Повторно проданные места"
           value={results?.rebooked_seats ?? '—'}
           icon="users"
-          description="Места, занятые повторно"
+          description="Места, занятые через чат"
         />
 
         <MetricCard
           label="Подтверждённые бронирования"
           value={results?.confirmed_bookings ?? '—'}
           icon="bookings"
-          description="Новые подтверждённые записи"
+          description="Подтверждённые записи из чата"
         />
 
         <MetricCard
@@ -59,7 +61,7 @@ export function Overview({
               : '—'
           }
           icon="wallet"
-          description="Полная стоимость новых записей"
+          description="Стоимость подтверждённых записей из чата"
         />
 
         <MetricCard
@@ -70,15 +72,15 @@ export function Overview({
               : '—'
           }
           icon="card"
-          description="Фактически полученные средства"
+          description="Предоплаты по подтверждённым записям из чата"
         />
       </div>
 
       <section className="fs-panel">
         <div className="fs-panel-heading">
           <div>
-            <h2>Занятия со свободными местами</h2>
-            <p>Время московское</p>
+            <h2>Свободные места в FreeSlot</h2>
+            <p>{timezone}</p>
           </div>
 
           <button
@@ -97,8 +99,8 @@ export function Overview({
         ) : sessions.length === 0 ? (
           <div className="fs-empty">
             <Icon name="calendar" size={30} />
-            <strong>Нет занятий со свободными местами</strong>
-            <p>Здесь появятся доступные места.</p>
+            <strong>Нет свободных мест в FreeSlot</strong>
+            <p>Выберите занятие в расписании, чтобы выставить места.</p>
           </div>
         ) : (
           <div className="fs-table-wrapper">
@@ -114,8 +116,8 @@ export function Overview({
               <tbody>
                 {sessions.map((session) => (
                   <tr key={session.session_id}>
-                    <td>{date(session.starts_at)}</td>
-                    <td>{session.bookings.length}</td>
+                    <td>{date(session.starts_at, timezone)}</td>
+                    <td>{session.bookings.length + (session.reservations?.length ?? 0)}</td>
                     <td>
                       <span className="fs-status fs-status-success">
                         {session.free_seats}

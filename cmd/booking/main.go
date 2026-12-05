@@ -18,11 +18,12 @@ func main() {
 	}
 	defer db.Close()
 	mux := platform.Mux(db)
-	inv := inventory.Inventory{DB: db}
+	inv := &inventory.Inventory{DB: db}
 	orders := checkout.New(db, inv)
 	if err := orders.EnablePayments(); err != nil {
 		log.Fatal(err)
 	}
+	inv.AcceptsDeposits = orders.AcceptsDeposits
 	inv.Register(mux)
 	orders.Register(mux)
 	studio.Register(mux, inv, orders, platform.DatabaseSessions(db, platform.StudioRole))

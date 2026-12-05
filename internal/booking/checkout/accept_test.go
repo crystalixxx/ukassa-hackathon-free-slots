@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"freeslot.local/app/internal/booking/inventory"
 	"freeslot.local/app/internal/platform"
@@ -34,6 +35,7 @@ func TestAcceptUsesInventoryTransaction(t *testing.T) {
 		{"accepted", nil, false, 200},
 		{"unavailable", inventory.ErrPlacesUnavailable, false, 409},
 		{"outbox failure", nil, true, 500},
+		{"payment unavailable", nil, false, 503},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
@@ -58,10 +60,15 @@ func TestAcceptUsesInventoryTransaction(t *testing.T) {
 					t.Fatal(err)
 				}
 				heldID = id
-				return inventory.Quote{OfferID: offer, Version: v, SessionID: "friday", StartsAt: "2026-12-11T16:30:00Z", ValidUntil: "2026-12-11T14:05:00Z", Seats: 2, TotalMinor: 500000, DepositMinor: 100000, Currency: "RUB"}, test.holdError
+				return inventory.Quote{OfferID: offer, Version: v, SessionID: "friday", StartsAt: time.Now().Add(time.Hour).Format(time.RFC3339), ValidUntil: time.Now().Add(time.Minute).Format(time.RFC3339), Seats: 2, TotalMinor: 500000, DepositMinor: 100000, Currency: "RUB"}, test.holdError
 			}}
 			if test.holdError == nil {
 				mock.ExpectExec("INSERT INTO booking.orders").WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			if test.holdError == nil && test.wantStatus != 503 {
+				for _, table := range []string{"checkout_orders", "checkout_consents", "checkout_invoices"} {
+					mock.ExpectExec("INSERT INTO booking." + table).WillReturnResult(sqlmock.NewResult(0, 1))
+				}
 				appendEvent := mock.ExpectQuery("INSERT INTO booking.outbox")
 				if test.writeFails {
 					appendEvent.WillReturnError(errors.New("outbox failed"))
@@ -76,7 +83,15 @@ func TestAcceptUsesInventoryTransaction(t *testing.T) {
 				mock.ExpectRollback()
 			}
 			mux := http.NewServeMux()
-			New(db, inv).Register(mux)
+			c := New(db, inv)
+			if test.wantStatus != 503 {
+				t.Setenv("YOOKASSA_MCP_TOKEN", "test-token")
+				t.Setenv("YOOKASSA_STUDIO_ID", platform.DemoActor.StudioID)
+				if err := c.EnablePayments(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.Register(mux)
 			r := httptest.NewRequest("POST", "/guest/offers/offer/accept", strings.NewReader(`{"command_id":"command","expected_version":3}`))
 			r.Header.Set("Authorization", "Bearer "+platform.GuestToken)
 			w := httptest.NewRecorder()

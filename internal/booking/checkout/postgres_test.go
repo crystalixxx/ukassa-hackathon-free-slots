@@ -39,11 +39,16 @@ func TestPostgresConcurrentAccept(t *testing.T) {
 		if id != offer {
 			return inventory.Quote{}, inventory.ErrPlacesUnavailable
 		}
-		return inventory.Quote{OfferID: offer, Version: v, SessionID: "fri", StartsAt: "2026-12-11T16:30:00Z", ValidUntil: "2026-12-11T14:05:00Z", Seats: 2, TotalMinor: 500000, DepositMinor: 100000, Currency: "RUB"}, nil
+		return inventory.Quote{OfferID: offer, Version: v, SessionID: "fri", StartsAt: time.Now().Add(time.Hour).Format(time.RFC3339), ValidUntil: time.Now().Add(time.Minute).Format(time.RFC3339), Seats: 2, TotalMinor: 500000, DepositMinor: 100000, Currency: "RUB"}, nil
 	}}
 	module := New(db, inv)
+	t.Setenv("YOOKASSA_MCP_TOKEN", "test-token")
+	t.Setenv("YOOKASSA_STUDIO_ID", actor.StudioID)
+	if err := module.EnablePayments(); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
-		for _, query := range []string{"DELETE FROM booking.outbox WHERE event->>'studio_id'=$1", "DELETE FROM booking.accept_commands WHERE studio_id=$1", "DELETE FROM booking.orders WHERE studio_id=$1", "DELETE FROM booking.sessions WHERE studio_id=$1"} {
+		for _, query := range []string{"DELETE FROM booking.outbox WHERE event->>'studio_id'=$1", "DELETE FROM booking.checkout_invoices WHERE booking_id IN (SELECT id FROM booking.checkout_orders WHERE studio_id=$1)", "DELETE FROM booking.checkout_consents WHERE booking_id IN (SELECT id FROM booking.checkout_orders WHERE studio_id=$1)", "DELETE FROM booking.checkout_orders WHERE studio_id=$1", "DELETE FROM booking.accept_commands WHERE studio_id=$1", "DELETE FROM booking.orders WHERE studio_id=$1", "DELETE FROM booking.sessions WHERE studio_id=$1"} {
 			if _, err := db.Exec(query, actor.StudioID); err != nil {
 				t.Error(err)
 			}

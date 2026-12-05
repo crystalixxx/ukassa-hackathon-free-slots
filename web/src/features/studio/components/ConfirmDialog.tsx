@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Icon } from './Icon'
 
 interface ConfirmDialogProps {
+  manual: boolean
   bookingId: string
   sessionDate: string
   seats: number
@@ -12,6 +13,7 @@ interface ConfirmDialogProps {
 
 export function ConfirmDialog({
   bookingId,
+  manual,
   sessionDate,
   seats,
   busy,
@@ -65,8 +67,7 @@ export function ConfirmDialog({
             Отменить бронирование?
           </h2>
           <p>
-            После отмены места станут доступны
-            для повторной записи.
+            {manual ? 'Места вернутся в остаток FreeSlot.' : 'После отмены эти места можно будет выставить в FreeSlot.'}
           </p>
         </div>
 

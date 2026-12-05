@@ -12,6 +12,7 @@ const titles: Record<StudioPage, string> = {
   overview: 'Обзор',
   schedule: 'Расписание',
   waitlist: 'Лист ожидания',
+  onboarding: 'Подключение',
 }
 
 export function Header({ page, busy, onRefresh }: HeaderProps) {

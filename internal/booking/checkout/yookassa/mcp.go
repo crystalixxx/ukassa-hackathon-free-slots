@@ -115,7 +115,10 @@ type cartItem struct {
 	Quantity    int    `json:"quantity"`
 }
 
+const invoicePrefix = "FreeSlot: "
+
 type invoiceReply struct {
+	Description    string `json:"description"`
 	ID             string `json:"id"`
 	Status         string `json:"status"`
 	Amount         amount `json:"amount"`
@@ -156,7 +159,7 @@ func (c *Client) CreateInvoice(ctx context.Context, req checkout.InvoiceRequest)
 		"amount":      money(req.Quote.DepositMinor, req.Quote.Currency),
 		"expires_at":  req.ExpiresAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 		"cart":        createCart(req),
-		"description": "FreeSlot: " + req.BookingID,
+		"description": invoicePrefix + req.BookingID,
 	}
 	if c.config.Receipt != nil {
 		receipt, err := c.config.Receipt(ctx, req)
@@ -196,9 +199,11 @@ func (c *Client) CheckInvoice(ctx context.Context, invoiceID string) (checkout.I
 	if err != nil {
 		return checkout.Invoice{}, err
 	}
-	if invoice.ID != invoiceID || invoice.State != checkout.InvoicePaid ||
-		reply.PaymentDetails == nil || reply.PaymentDetails.ID == "" ||
-		reply.PaymentDetails.Status != "succeeded" {
+	if invoice.ID != invoiceID || reply.PaymentDetails == nil || reply.PaymentDetails.ID == "" {
+		return invoice, nil
+	}
+	expected := map[string]string{checkout.InvoicePaid: "succeeded", checkout.InvoiceCanceled: "canceled"}
+	if status, ok := expected[invoice.State]; !ok || reply.PaymentDetails.Status != status {
 		return invoice, nil
 	}
 
@@ -211,7 +216,7 @@ func (c *Client) CheckInvoice(ctx context.Context, invoiceID string) (checkout.I
 		return checkout.Invoice{}, errors.New("YooKassa returned inconsistent payment details")
 	}
 	invoice.Payment = &checkout.Payment{ID: payment.ID, AmountMinor: minor,
-		Currency: payment.Amount.Currency, Succeeded: payment.Status == "succeeded"}
+		Currency: payment.Amount.Currency, Succeeded: payment.Status == "succeeded", Canceled: payment.Status == "canceled"}
 	return invoice, nil
 }
 
@@ -234,6 +239,9 @@ func (r invoiceReply) invoice() (checkout.Invoice, error) {
 		link = r.URL
 	}
 	invoice := checkout.Invoice{ID: r.ID, State: state, URL: link, AmountMinor: minor, Currency: r.Amount.Currency}
+	if bookingID, ok := strings.CutPrefix(r.Description, invoicePrefix); ok {
+		invoice.BookingID = bookingID
+	}
 	// A canceled invoice accompanied by contradictory payment details requires review.
 	if r.PaymentDetails != nil {
 		invoice.Payment = &checkout.Payment{ID: r.PaymentDetails.ID}

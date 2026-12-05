@@ -45,7 +45,7 @@ func nextCandidate(ctx context.Context, tx *sql.Tx, studio string, s slot, befor
 	err := tx.QueryRowContext(ctx, `SELECT r.id,r.guest_id,(r.preferences->>'group_size')::int
  FROM booking.wait_requests r JOIN booking.inventory_studios st ON st.id=r.studio_id
 
- WHERE r.studio_id=$1 AND r.preferences->>'service_id'=$2
+ WHERE r.studio_id=$1 AND r.left_at IS NULL AND r.preferences->>'service_id'=$2
  AND (r.preferences->>'group_size')::int <= $3 AND (r.preferences->>'group_size')::bigint * $4::bigint <= (r.preferences->>'budget_total_minor')::bigint
  AND booking.in_window(r.preferences->'windows',$5::timestamptz AT TIME ZONE st.timezone)
  AND ($6::bigint=0 OR r.queue_position<$6)
@@ -99,15 +99,17 @@ const changedTerms = `(s.service_id IS DISTINCT FROM o.service_id
  OR s.starts_at<>o.starts_at OR s.price_per_seat::bigint*o.seats IS DISTINCT FROM o.total_minor
  OR s.deposit_per_seat::bigint*o.seats IS DISTINCT FROM o.deposit_minor)`
 
-func matchStudio(ctx context.Context, tx *sql.Tx, studio string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE booking.offers o SET status=CASE WHEN o.valid_until<=statement_timestamp() THEN 'expired' ELSE 'stale' END
+func (i Inventory) matchStudio(ctx context.Context, tx *sql.Tx, studio string) error {
+	acceptsDeposits := i.acceptsDeposits(studio)
+	_, err := tx.ExecContext(ctx, `UPDATE booking.offers o SET status=CASE WHEN o.deposit_minor>0 AND NOT $2 THEN 'stale'
+ WHEN o.valid_until<=statement_timestamp() THEN 'expired' ELSE 'stale' END
  FROM booking.sessions s WHERE s.id=o.session_id
- AND s.studio_id=$1 AND o.status='open' AND (o.valid_until<=statement_timestamp() OR `+changedTerms+`)`, studio)
+ AND s.studio_id=$1 AND o.status='open' AND (o.valid_until<=statement_timestamp() OR `+changedTerms+` OR (o.deposit_minor>0 AND NOT $2))`, studio, acceptsDeposits)
 	if err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM booking.sessions WHERE studio_id=$1 AND service_id IS NOT NULL
- AND starts_at>statement_timestamp() ORDER BY starts_at,id`, studio)
+ AND starts_at>statement_timestamp() AND (deposit_per_seat=0 OR $2) ORDER BY starts_at,id FOR UPDATE`, studio, acceptsDeposits)
 	if err != nil {
 		return err
 	}
@@ -152,12 +154,26 @@ func (i Inventory) RefreshDue(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return i.matchStudios(ctx, rows)
+}
+
+// ReconcileWaiting resumes queued requests after a change to the configured shop.
+func (i Inventory) ReconcileWaiting(ctx context.Context) error {
+	rows, err := i.DB.QueryContext(ctx, `SELECT DISTINCT r.studio_id FROM booking.wait_requests r
+ WHERE r.left_at IS NULL AND NOT EXISTS (SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('confirmed','held')) ORDER BY r.studio_id`)
+	if err != nil {
+		return err
+	}
+	return i.matchStudios(ctx, rows)
+}
+
+func (i Inventory) matchStudios(ctx context.Context, rows *sql.Rows) error {
 	studios, err := stringRows(rows)
 	if err != nil {
 		return err
 	}
 	for _, studio := range studios {
-		if err := i.transaction(ctx, studio, func(tx *sql.Tx) error { return matchStudio(ctx, tx, studio) }); err != nil {
+		if err := i.transaction(ctx, studio, func(tx *sql.Tx) error { return i.matchStudio(ctx, tx, studio) }); err != nil {
 			return err
 		}
 	}
