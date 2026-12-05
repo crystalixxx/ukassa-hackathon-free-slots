@@ -20,6 +20,9 @@ func main() {
 	mux := platform.Mux(db)
 	inv := inventory.Inventory{DB: db}
 	orders := checkout.New(db, inv)
+	if err := orders.EnablePayments(); err != nil {
+		log.Fatal(err)
+	}
 	inv.Register(mux)
 	orders.Register(mux)
 	studio.Register(mux, inv, orders)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"freeslot.local/app/internal/booking/checkout/core"
 	"freeslot.local/app/internal/booking/inventory"
 	outbox "freeslot.local/app/internal/booking/platform"
 	"freeslot.local/app/internal/events"
@@ -34,7 +35,9 @@ func (c Checkout) accept(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 409, "command_conflict", "Ключ уже использован для другой команды.")
 	case errors.Is(err, inventory.ErrOfferNotFound):
 		platform.Error(w, 404, "not_found", "Предложение не найдено.")
-	case errors.Is(err, inventory.ErrOfferExpired):
+	case errors.Is(err, core.ErrPaymentService):
+		platform.Error(w, 503, "payment_unavailable", "Для студии пока недоступна предоплата.")
+	case errors.Is(err, inventory.ErrOfferExpired), errors.Is(err, core.ErrOfferExpired):
 		platform.Error(w, 409, "offer_expired", "Срок предложения истёк.")
 	case errors.Is(err, inventory.ErrStaleVersion):
 		platform.Error(w, 409, "stale_version", "Условия предложения изменились.")
@@ -117,6 +120,9 @@ func (c Checkout) holdAndRecord(ctx context.Context, tx *sql.Tx, actor platform.
 		(id,studio_id,guest_id,offer_id,status,seats,total_minor,accepted_quote)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, b.BookingID, actor.StudioID, actor.GuestID, b.OfferID, b.Status, q.Seats, q.TotalMinor, string(snapshot))
 	if err != nil {
+		return err
+	}
+	if err := c.trackPayment(ctx, tx, actor, b.BookingID, q); err != nil {
 		return err
 	}
 	payload, err := json.Marshal(map[string]any{"booking_id": b.BookingID, "offer_id": b.OfferID, "deposit_minor": q.DepositMinor, "currency": q.Currency})

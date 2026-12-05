@@ -40,6 +40,9 @@ services:
     environment:
       BOOKING_DATABASE_URL: *booking-db
       BOOKING_ADDR: ":8081"
+      YOOKASSA_MCP_TOKEN: ${YOOKASSA_MCP_TOKEN:-}
+      YOOKASSA_MCP_GATEWAY_ID: ${YOOKASSA_MCP_GATEWAY_ID:-}
+      YOOKASSA_STUDIO_ID: ${YOOKASSA_STUDIO_ID:-studio-clay}
       SERVICE_TOKEN: ${SERVICE_TOKEN:-local-service}
     ports:
       - "127.0.0.1:${BOOKING_PORT:-8081}:8081"
@@ -69,6 +72,9 @@ services:
     environment:
       BOOKING_DATABASE_URL: *booking-db
       AGENT_URL: http://agent:8082
+      YOOKASSA_MCP_TOKEN: ${YOOKASSA_MCP_TOKEN:-}
+      YOOKASSA_MCP_GATEWAY_ID: ${YOOKASSA_MCP_GATEWAY_ID:-}
+      YOOKASSA_STUDIO_ID: ${YOOKASSA_STUDIO_ID:-studio-clay}
       SERVICE_TOKEN: ${SERVICE_TOKEN:-local-service}
   web:
     build:
@@ -77,6 +83,9 @@ services:
     environment:
       BOOKING_URL: http://booking:8081
       AGENT_URL: http://agent:8082
+      YOOKASSA_MCP_TOKEN: ${YOOKASSA_MCP_TOKEN:-}
+      YOOKASSA_MCP_GATEWAY_ID: ${YOOKASSA_MCP_GATEWAY_ID:-}
+      YOOKASSA_STUDIO_ID: ${YOOKASSA_STUDIO_ID:-studio-clay}
     volumes:
       - ./web/src:/app/web/src
       - ./api:/app/api:ro

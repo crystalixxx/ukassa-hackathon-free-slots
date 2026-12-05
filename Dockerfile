@@ -5,6 +5,7 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 COPY api ./api
+COPY contracts ./contracts
 COPY migrations ./migrations
 RUN CGO_ENABLED=0 go build -o /bin/freeslot/ ./cmd/...
 
