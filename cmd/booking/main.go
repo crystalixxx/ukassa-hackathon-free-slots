@@ -22,7 +22,7 @@ func main() {
 	orders := checkout.New(db, inv)
 	inv.Register(mux)
 	orders.Register(mux)
-	studio.Register(mux, inv, orders)
+	studio.Register(mux, inv, orders, platform.DatabaseSessions(db, platform.StudioRole))
 	if err := platform.Serve(ctx, platform.Env("BOOKING_ADDR", "127.0.0.1:8081"), mux); err != nil {
 		log.Fatal(err)
 	}

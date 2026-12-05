@@ -1,4 +1,4 @@
-.PHONY: up down logs db migrate booking agent worker web generate test build smoke demo-offer
+.PHONY: up down logs db migrate booking agent worker web generate test build smoke smoke-onboarding demo-offer
 
 up:
 	docker compose up --build -d --wait
@@ -41,6 +41,9 @@ build:
 
 smoke:
 	python3 demo/smoke.py
+
+smoke-onboarding:
+	python3 -B demo/onboarding_smoke.py
 
 demo-offer:
 	docker compose exec -T booking demo-offer < demo/fixtures/events.json

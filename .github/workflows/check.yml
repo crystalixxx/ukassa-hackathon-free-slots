@@ -17,8 +17,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm --prefix web ci
+      - run: make db migrate
       - run: make test build
+        env:
+          BOOKING_TEST_DATABASE_URL: postgres://booking_dev:booking_dev@127.0.0.1:55432/freeslot?sslmode=disable
       - run: docker compose up --build -d --wait
-      - run: make smoke
+      - run: make smoke smoke-onboarding
       - if: failure()
         run: docker compose logs --tail=80

@@ -9,8 +9,8 @@ from uuid import uuid4
 BASE = os.environ.get("WEB_URL", "http://127.0.0.1:5173").rstrip("/")
 
 
-def call(path, *, method="GET", token=None, body=None, expected=200):
-    headers = {"Content-Type": "application/json"}
+def call(path, *, method="GET", token=None, body=None, expected=200, headers=None):
+    headers = {"Content-Type": "application/json", **(headers or {})}
     if token:
         headers["Authorization"] = "Bearer " + token
     data = None if body is None else json.dumps(body).encode()

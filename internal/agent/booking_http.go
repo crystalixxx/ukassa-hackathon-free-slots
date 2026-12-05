@@ -96,3 +96,32 @@ func (c BookingClient) CheckDepositInvoice(ctx context.Context, actor platform.A
 	err := c.call(ctx, actor, http.MethodPost, "/internal/tools/check_deposit_invoice", map[string]string{"booking_id": bookingID}, &out)
 	return out, err
 }
+
+// GuestSession authenticates the incoming guest with Booking before reading or
+// writing the Agent history. The caller cannot select its studio using headers.
+func (c BookingClient) GuestSession(ctx context.Context, token string) (platform.Actor, error) {
+	var actor platform.Actor
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+"/guest/session", nil)
+	if err != nil {
+		return actor, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return actor, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusForbidden {
+		return actor, platform.ErrForbidden
+	}
+	if res.StatusCode != http.StatusOK {
+		return actor, fmt.Errorf("guest session: HTTP %d", res.StatusCode)
+	}
+	if err := json.NewDecoder(res.Body).Decode(&actor); err != nil {
+		return actor, err
+	}
+	if actor.StudioID == "" || actor.GuestID == "" {
+		return actor, fmt.Errorf("incomplete guest session")
+	}
+	return actor, nil
+}

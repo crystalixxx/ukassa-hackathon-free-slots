@@ -23,6 +23,9 @@
     },
     {
       "name": "События"
+    },
+    {
+      "name": "Подключение студии"
     }
   ],
   "paths": {
@@ -341,12 +344,20 @@
                       "items": {
                         "$ref": "#/components/schemas/Quote"
                       }
+                    },
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StudioService"
+                      },
+                      "minItems": 0
                     }
                   },
                   "required": [
                     "timezone",
                     "requests",
-                    "offers"
+                    "offers",
+                    "services"
                   ],
                   "additionalProperties": false
                 },
@@ -387,6 +398,12 @@
                       "currency": "RUB",
                       "valid_until": "2026-12-11T14:05:00Z"
                     }
+                  ],
+                  "services": [
+                    {
+                      "service_id": "wheel",
+                      "name": "Гончарный круг"
+                    }
                   ]
                 }
               }
@@ -405,8 +422,8 @@
               }
             }
           },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "parameters": [
@@ -479,9 +496,6 @@
           },
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
-          },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "requestBody": {
@@ -601,9 +615,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "parameters": [
@@ -743,8 +754,8 @@
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
           },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "requestBody": {
@@ -847,8 +858,8 @@
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
           },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "requestBody": {
@@ -982,9 +993,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "parameters": [
@@ -1102,9 +1110,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
           }
         },
         "parameters": [
@@ -1721,6 +1726,310 @@
           }
         }
       }
+    },
+    "/internal/studios/{id}": {
+      "put": {
+        "operationId": "provision_studio",
+        "summary": "Подключить точку и выдать доступ администратору",
+        "description": "Оператор задаёт название, часовой пояс, ссылку на платёжный профиль и уникальный токен администратора. Идентичный повтор возвращает текущий профиль.",
+        "x-owner": 1,
+        "tags": [
+          "Подключение студии"
+        ],
+        "security": [
+          {
+            "Operator": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioProfile"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "409": {
+            "description": "Конфликт с уже сохранённой конфигурацией.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioSetup"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/studio/onboarding": {
+      "get": {
+        "operationId": "get_studio_onboarding",
+        "summary": "Прочитать настройки и готовность точки",
+        "description": "Студия определяется по сессии администратора.",
+        "x-owner": 1,
+        "tags": [
+          "Подключение студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioProfile"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Сервис проверки сессий недоступен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "import_studio_onboarding",
+        "summary": "Загрузить исходный каталог, расписание и записи",
+        "description": "Первичная загрузка за одну транзакцию. Повтор того же каталога безопасен, в том числе после отмены записей. Суммы в копейках за человека.",
+        "x-owner": 1,
+        "tags": [
+          "Подключение студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioProfile"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "409": {
+            "description": "Конфликт с уже сохранённой конфигурацией.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Сервис проверки сессий недоступен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingCatalog"
+              },
+              "example": {
+                "services": [
+                  {
+                    "service_id": "watercolor",
+                    "name": "Акварель"
+                  }
+                ],
+                "sessions": [
+                  {
+                    "ref": "fri-01",
+                    "service_id": "watercolor",
+                    "starts_at": "2026-12-11T19:30:00+05:00",
+                    "capacity": 2,
+                    "price_per_seat_minor": 180000,
+                    "deposit_per_seat_minor": 40000,
+                    "bookings": [
+                      {
+                        "ref": "original-1",
+                        "seats": 1
+                      },
+                      {
+                        "ref": "original-2",
+                        "seats": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/studio/guest-sessions": {
+      "post": {
+        "operationId": "issue_guest_session",
+        "summary": "Выдать гостю доступ к чату студии",
+        "description": "Для готовой студии. Каждый вызов выдаёт отдельный приватный токен для указанного гостя.",
+        "x-owner": 1,
+        "tags": [
+          "Подключение студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedGuestSession"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "503": {
+            "description": "Сервис проверки сессий недоступен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueGuestSession"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guest/session": {
+      "get": {
+        "operationId": "get_guest_session",
+        "summary": "Определить гостя и студию",
+        "description": "Booking проверяет гостевой токен. Agent использует этот маршрут перед доступом к истории.",
+        "x-owner": 1,
+        "tags": [
+          "Подключение студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestSessionActor"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "Сервис проверки сессий недоступен.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1734,6 +2043,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Служебная аутентификация для /internal/* с доверенным контекстом студии и гостя."
+      },
+      "Operator": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Токен команды подключения ONBOARDING_TOKEN (только сервер оператора)."
       }
     },
     "schemas": {
@@ -2325,6 +2639,252 @@
             "additionalProperties": false
           }
         ]
+      },
+      "StudioSetup": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "payment_profile_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64,
+            "description": "Серверная ссылка на настройки магазина Checkout."
+          },
+          "admin_token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "minLength": 64,
+            "maxLength": 64,
+            "writeOnly": true,
+            "description": "32 случайных байта в hex. Генерирует оператор для администратора этой точки."
+          }
+        },
+        "required": [
+          "name",
+          "timezone",
+          "payment_profile_id",
+          "admin_token"
+        ],
+        "additionalProperties": false
+      },
+      "StudioProfile": {
+        "type": "object",
+        "properties": {
+          "studio_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "payment_profile_id": {
+            "type": "string"
+          },
+          "configured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "studio_id",
+          "name",
+          "timezone",
+          "payment_profile_id",
+          "configured"
+        ],
+        "additionalProperties": false
+      },
+      "StudioService": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          }
+        },
+        "required": [
+          "service_id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "InitialBooking": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "seats": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "ref",
+          "seats"
+        ],
+        "additionalProperties": false
+      },
+      "InitialSession": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "service_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "price_per_seat_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "deposit_per_seat_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitialBooking"
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "ref",
+          "service_id",
+          "starts_at",
+          "capacity",
+          "price_per_seat_minor",
+          "deposit_per_seat_minor",
+          "bookings"
+        ],
+        "additionalProperties": false
+      },
+      "OnboardingCatalog": {
+        "type": "object",
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioService"
+            },
+            "minItems": 1
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitialSession"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "services",
+          "sessions"
+        ],
+        "additionalProperties": false
+      },
+      "GuestSessionActor": {
+        "type": "object",
+        "properties": {
+          "studio_id": {
+            "type": "string"
+          },
+          "guest_id": {
+            "type": "string"
+          },
+          "studio_name": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "studio_id",
+          "guest_id",
+          "studio_name",
+          "timezone"
+        ],
+        "additionalProperties": false
+      },
+      "IssueGuestSession": {
+        "type": "object",
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "guest_id"
+        ],
+        "additionalProperties": false
+      },
+      "IssuedGuestSession": {
+        "type": "object",
+        "properties": {
+          "studio_id": {
+            "type": "string"
+          },
+          "guest_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "maxLength": 64
+          },
+          "guest_token": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "minLength": 64,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "studio_id",
+          "guest_id",
+          "guest_token"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {
