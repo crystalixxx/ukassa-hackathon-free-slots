@@ -40,12 +40,14 @@ export function checked<T>(result: {
 export function problem(error: unknown) {
   return error instanceof Error ? error.message : 'Не удалось связаться с сервером.'
 }
-export const money = (minor: number) =>
-  new Intl.NumberFormat('ru-RU', {
+export function money(minor: number): string {
+  return new Intl.NumberFormat('ru-RU', {
     style: 'currency',
     currency: 'RUB',
+    minimumFractionDigits: minor % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(minor / 100)
+}
 export const date = (value: string) =>
   new Intl.DateTimeFormat('ru-RU', {
     weekday: 'long',
