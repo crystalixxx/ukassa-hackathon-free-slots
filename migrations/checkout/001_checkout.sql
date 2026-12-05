@@ -1,5 +1,3 @@
-CREATE SCHEMA IF NOT EXISTS booking;
-
 CREATE TABLE booking.checkout_orders (
     id text PRIMARY KEY,
     studio_id text NOT NULL,
