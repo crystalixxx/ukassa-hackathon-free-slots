@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 
+	"freeslot.local/app/internal/booking/checkout/core"
 	"freeslot.local/app/internal/platform"
 )
 
 type Checkout struct {
 	db        *sql.DB
 	inventory InventoryPort
+	payments  *core.Service
 }
 
 func New(db *sql.DB, inventory InventoryPort) *Checkout {
@@ -36,11 +38,21 @@ func (c Checkout) Register(mux *http.ServeMux) {
 	guests := platform.DatabaseSessions(c.db, platform.GuestRole)
 	mux.HandleFunc("GET /guest/bookings/{id}", platform.WithSession(platform.GuestRole, guests, c.status))
 	mux.HandleFunc("POST /guest/offers/{id}/accept", platform.WithSession(platform.GuestRole, guests, c.accept))
-	for _, route := range []string{"POST /internal/tools/issue_deposit_invoice", "POST /internal/tools/check_deposit_invoice"} {
-		mux.HandleFunc(route, platform.Authorized(platform.ServiceToken(), platform.Pending))
-	}
+	mux.HandleFunc("POST /internal/tools/issue_deposit_invoice", platform.Authorized(platform.ServiceToken(), c.paymentTool(true)))
+	mux.HandleFunc("POST /internal/tools/check_deposit_invoice", platform.Authorized(platform.ServiceToken(), c.paymentTool(false)))
 }
 func (c Checkout) status(w http.ResponseWriter, r *http.Request, a platform.Actor) {
+	if c.payments != nil {
+		b, err := c.payments.Get(r.Context(), core.Actor(a), r.PathValue("id"))
+		if err == nil {
+			platform.JSON(w, 200, BookingStatus{BookingID: b.ID, OfferID: b.Quote.OfferID, Status: b.Status, Invoice: invoiceView(b)})
+			return
+		}
+		if !errors.Is(err, core.ErrNotFound) {
+			platform.DBError(w, err)
+			return
+		}
+	}
 	var b BookingStatus
 	err := c.db.QueryRowContext(r.Context(), "SELECT id,offer_id,status FROM booking.orders WHERE id=$1 AND studio_id=$2 AND guest_id=$3", r.PathValue("id"), a.StudioID, a.GuestID).Scan(&b.BookingID, &b.OfferID, &b.Status)
 	if errors.Is(err, sql.ErrNoRows) {

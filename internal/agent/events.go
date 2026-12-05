@@ -51,7 +51,26 @@ func (h chat) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err = appendMessage(ctx, tx, platform.Actor{StudioID: e.StudioID, GuestID: e.GuestID}, msg)
 	}
-	complete(w, tx, err, map[string]bool{"ok": true})
+	if err != nil {
+		complete(w, tx, err, nil)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		platform.DBError(w, err)
+		return
+	}
+	// Outbox retries can repeat this request after the inbox transaction commits.
+	// Booking deduplicates issuance by booking ID.
+	if e.Type == "CheckoutAuthorized" && h.tools != nil {
+		actor := platform.Actor{StudioID: e.StudioID, GuestID: e.GuestID}
+		_, err := h.tools.IssueDepositInvoice(ctx, actor, e.AggregateID, e.EventID)
+		var failure *BookingError
+		if err != nil && !(errors.As(err, &failure) && (failure.Status == http.StatusNotImplemented || failure.Status == http.StatusNotFound)) {
+			platform.Error(w, 503, "payment_unavailable", "Не удалось запланировать выпуск счёта.")
+			return
+		}
+	}
+	platform.JSON(w, 200, map[string]bool{"ok": true})
 }
 func eventMessage(e events.Event) (Msg, error) {
 	m := Msg{MessageID: rand.Text()}

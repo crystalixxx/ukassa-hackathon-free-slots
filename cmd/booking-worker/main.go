@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"freeslot.local/app/internal/booking/checkout"
 	"freeslot.local/app/internal/booking/inventory"
 	"freeslot.local/app/internal/booking/worker"
 	"freeslot.local/app/internal/platform"
@@ -21,6 +22,11 @@ func main() {
 	w := worker.Outbox{DB: db, Client: &http.Client{Timeout: 5 * time.Second}, Endpoint: platform.Env("AGENT_URL", "http://127.0.0.1:8082") + "/internal/events", Token: platform.ServiceToken()}
 	go w.Run(ctx)
 	inv := inventory.Inventory{DB: db}
+	orders := checkout.New(db, inv)
+	if err := orders.EnablePayments(); err != nil {
+		log.Fatal(err)
+	}
+	go orders.RunPayments(ctx)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
