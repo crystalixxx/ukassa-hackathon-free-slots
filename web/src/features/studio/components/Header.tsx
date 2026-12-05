@@ -11,6 +11,7 @@ interface HeaderProps {
 const titles: Record<StudioPage, string> = {
   overview: 'Обзор',
   schedule: 'Расписание',
+  waitlist: 'Лист ожидания',
 }
 
 export function Header({ page, busy, onRefresh }: HeaderProps) {

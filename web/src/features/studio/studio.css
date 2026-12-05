@@ -858,3 +858,218 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+/* ========================================
+   WAITLIST PAGE
+   ======================================== */
+
+.fs-waitlist-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.fs-waitlist-metrics .fs-metric-card {
+  min-width: 0;
+  min-height: 132px;
+  padding: 20px;
+}
+
+.fs-waitlist-metrics .fs-metric-top {
+  min-height: 32px;
+  align-items: flex-start;
+}
+
+.fs-waitlist-metrics .fs-metric-value {
+  font-size: 30px;
+  line-height: 1.2;
+}
+
+/* Search and filters */
+
+.fs-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--fs-border);
+}
+
+.fs-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 320px;
+  max-width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--fs-border);
+  border-radius: 6px;
+  color: var(--fs-muted);
+  background: #fff;
+  transition: border-color 0.15s;
+}
+
+.fs-search:focus-within {
+  border-color: var(--fs-primary);
+  box-shadow: 0 0 0 3px var(--fs-primary-soft);
+}
+
+.fs-search input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--fs-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.fs-search input::placeholder {
+  color: var(--fs-muted);
+}
+
+.fs-select {
+  width: auto;
+  min-width: 160px;
+  height: 38px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--fs-border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--fs-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.fs-select:focus {
+  outline: none;
+  border-color: var(--fs-primary);
+  box-shadow: 0 0 0 3px var(--fs-primary-soft);
+}
+
+.fs-select:disabled,
+.fs-search input:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+/* Empty state */
+
+.fs-waitlist-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  padding: 40px 24px;
+  gap: 12px;
+  text-align: center;
+}
+
+.fs-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--fs-primary-soft);
+  color: var(--fs-primary);
+}
+
+.fs-waitlist-empty .fs-empty-icon svg {
+  color: var(--fs-primary);
+}
+
+.fs-waitlist-empty strong {
+  color: var(--fs-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.fs-waitlist-empty p {
+  max-width: 360px;
+  margin: 0;
+  color: var(--fs-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* Request statuses — for future API integration */
+
+.fs-waitlist-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.fs-waitlist-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.fs-waitlist-status.is-waiting {
+  background: #f2f4f7;
+  color: #475467;
+}
+
+.fs-waitlist-status.is-offered {
+  background: #fffaeb;
+  color: #b54708;
+}
+
+.fs-waitlist-status.is-completed {
+  background: #ecfdf3;
+  color: #16835d;
+}
+
+.fs-waitlist-status.is-cancelled {
+  background: #fef3f2;
+  color: #b42318;
+}
+
+/* Responsive layout */
+
+@media (max-width: 1100px) {
+  .fs-waitlist-metrics {
+    gap: 12px;
+  }
+
+  .fs-waitlist-metrics .fs-metric-card {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 760px) {
+  .fs-waitlist-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .fs-table-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .fs-search {
+    width: 100%;
+  }
+
+  .fs-select {
+    width: 100%;
+  }
+}

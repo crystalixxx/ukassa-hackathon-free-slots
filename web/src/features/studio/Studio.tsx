@@ -13,6 +13,7 @@ import { Sidebar, type StudioPage } from './components/Sidebar'
 import { Header } from './components/Header'
 import { Overview } from './pages/Overview'
 import { Schedule } from './pages/Schedule'
+import { Waitlist } from './pages/Waitlist'
 
 import './studio.css'
 
@@ -24,6 +25,8 @@ export function Studio() {
   const [page, setPage] = useState<StudioPage>('overview')
 
   const commands = useRef(new Map<string, string>())
+  const pendingRequest = useRef<Promise<void> | null>(null)
+  const cancelling = useRef(false)
 
   async function load() {
     const [sessions, sales] = await Promise.all([
@@ -31,61 +34,117 @@ export function Studio() {
       studio.GET('/studio/results'),
     ])
 
-    setSchedule(checked(sessions))
-    setResults(checked(sales))
+    const nextSchedule = checked(sessions)
+    const nextResults = checked(sales)
+
+    setSchedule(nextSchedule)
+    setResults(nextResults)
   }
 
-  async function refresh() {
-    setBusy(true)
-    setError('')
+  async function refresh(silent = false) {
+    if (cancelling.current || pendingRequest.current) {
+      return
+    }
+
+    if (!silent) {
+      setBusy(true)
+      setError('')
+    }
+
+    const request = load()
+    pendingRequest.current = request
 
     try {
-      await load()
+      await request
     } catch (e) {
-      setError(problem(e))
+      if (!silent) {
+        setError(problem(e))
+      }
     } finally {
-      setBusy(false)
+      pendingRequest.current = null
+
+      if (!silent && !cancelling.current) {
+        setBusy(false)
+      }
     }
   }
 
   useEffect(() => {
     void refresh()
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refresh(true)
+      }
+    }, 3000)
+
+    return () => {
+      window.clearInterval(timer)
+    }
   }, [])
 
-  async function cancel(id: string) {
+  async function cancel(id: string): Promise<boolean> {
+    if (cancelling.current) return false
+
+    cancelling.current = true
     setBusy(true)
     setError('')
 
-    const key =
-      commands.current.get(id) ?? crypto.randomUUID()
-
-    commands.current.set(id, key)
-
     try {
-      checked(
+      if (pendingRequest.current) {
+        await pendingRequest.current.catch(() => {})
+      }
+
+      const key =
+        commands.current.get(id) ?? crypto.randomUUID()
+
+      commands.current.set(id, key)
+
+      const result = checked(
         await studio.POST('/studio/bookings/{id}/cancel', {
-          params: { path: { id } },
-          body: { command_id: key },
+          params: {
+            path: { id },
+          },
+          body: {
+            command_id: key,
+          },
         }),
       )
 
-      await load()
+      if (!result.ok) {
+        throw new Error('Не удалось отменить бронирование')
+      }
+
+      try {
+        await load()
+      } catch {
+        setError(
+          'Запись отменена, но не удалось обновить расписание',
+        )
+      }
+
+      return true
     } catch (e) {
       setError(problem(e))
+      return false
     } finally {
+      cancelling.current = false
       setBusy(false)
     }
   }
 
   return (
     <div className="studio-app">
-      <Sidebar page={page} onNavigate={setPage} />
+      <Sidebar
+        page={page}
+        onNavigate={setPage}
+      />
 
       <div className="fs-main">
         <Header
           page={page}
           busy={busy}
-          onRefresh={refresh}
+          onRefresh={() => void refresh()}
         />
 
         <div className="fs-content">
@@ -110,6 +169,8 @@ export function Studio() {
               onCancel={cancel}
             />
           )}
+
+          {page === 'waitlist' && <Waitlist />}
         </div>
       </div>
     </div>
