@@ -52,7 +52,11 @@ func OpenDB(ctx context.Context, service string) (*sql.DB, error) {
 }
 
 func Serve(ctx context.Context, addr string, handler http.Handler) error {
-	s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
+	return ServeWithWriteTimeout(ctx, addr, handler, 20*time.Second)
+}
+
+func ServeWithWriteTimeout(ctx context.Context, addr string, handler http.Handler, timeout time.Duration) error {
+	s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: timeout, IdleTimeout: 60 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- s.ListenAndServe() }()
 	log.Printf("listening on %s", addr)

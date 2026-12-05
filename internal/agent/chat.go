@@ -17,9 +17,10 @@ type chat struct {
 	db     *sql.DB
 	events *js.Schema
 	tools  BookingTools
+	model  *Model
 }
 
-func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools, guests platform.SessionLookup) {
+func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools, guests platform.SessionLookup, model ...*Model) {
 	// Compile the checked-in event schema once at service startup.
 	doc, err := js.UnmarshalJSON(strings.NewReader(api.OpenAPI))
 	if err != nil {
@@ -36,6 +37,9 @@ func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools, guests platfor
 		panic(err)
 	}
 	h := chat{db: db, events: schema, tools: tools}
+	if len(model) > 0 {
+		h.model = model[0]
+	}
 	mux.HandleFunc("GET /guest/messages", platform.WithSession(platform.GuestRole, guests, h.history))
 	mux.HandleFunc("POST /guest/messages", platform.WithSession(platform.GuestRole, guests, h.send))
 	mux.HandleFunc("POST /internal/events", platform.Authorized(platform.ServiceToken(), h.receive))
@@ -131,8 +135,12 @@ func (h chat) send(w http.ResponseWriter, r *http.Request, actor platform.Actor)
 	if !platform.Read(w, r, &body) {
 		return
 	}
-	if body.ID == "" || body.Text == nil {
+	if body.ID == "" || len(body.ID) > 128 || strings.HasPrefix(body.ID, "agent:") || body.Text == nil || strings.TrimSpace(*body.Text) == "" || len(*body.Text) > 4000 {
 		platform.Error(w, 400, "validation_failed", "Нужны message_id и text.")
+		return
+	}
+	if h.model != nil && strings.TrimSpace(*body.Text) != "/offers" {
+		h.liveTurn(w, r, actor, body.ID, strings.TrimSpace(*body.Text))
 		return
 	}
 	var replies []Msg

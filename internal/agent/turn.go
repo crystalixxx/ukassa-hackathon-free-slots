@@ -1,0 +1,254 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+	_ "time/tzdata"
+
+	"freeslot.local/app/internal/booking/inventory"
+	"freeslot.local/app/internal/platform"
+)
+
+type draft struct {
+	ServiceID   string     `json:"service_id"`
+	GroupSize   int        `json:"group_size"`
+	Windows     windowList `json:"windows"`
+	BudgetMinor int64      `json:"budget_minor"`
+	BudgetScope string     `json:"budget_scope"`
+}
+
+type windowList []Window
+
+func (list *windowList) UnmarshalJSON(raw []byte) error {
+	if len(raw) != 0 && raw[0] == '{' {
+		var single Window
+		if err := json.Unmarshal(raw, &single); err != nil {
+			return err
+		}
+		*list = windowList{single}
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]Window)(list))
+}
+
+type turnState struct {
+	Draft     draft            `json:"draft"`
+	RequestID string           `json:"request_id,omitempty"`
+	Awaiting  string           `json:"awaiting,omitempty"`
+	Offer     *inventory.Quote `json:"offer,omitempty"`
+	Options   []Option         `json:"options,omitempty"`
+}
+
+type decision struct {
+	Action           string `json:"action"`
+	Reply            string `json:"reply"`
+	Patch            draft  `json:"patch"`
+	Window           Window `json:"window"`
+	BudgetTotalMinor int64  `json:"budget_total_minor"`
+	Option           int    `json:"option"`
+}
+
+func validWindows(windows []Window) bool {
+	if len(windows) == 0 || len(windows) > 14 {
+		return false
+	}
+	for _, window := range windows {
+		if len(window.Weekdays) == 0 || len(window.Weekdays) > 7 {
+			return false
+		}
+		if _, err := time.Parse("15:04", window.EarliestLocal); err != nil {
+			return false
+		}
+		for _, day := range window.Weekdays {
+			if day < 1 || day > 7 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func draftQuestion(d draft) (string, string) {
+	switch {
+	case d.ServiceID == "":
+		return "service_id", "Какое занятие вас интересует?"
+	case d.GroupSize == 0:
+		return "group_size", "Сколько будет гостей?"
+	case len(d.Windows) == 0:
+		return "windows", "Какие дни и время вам подходят?"
+	case d.BudgetMinor == 0:
+		return "budget_minor", "На какой бюджет рассчитываете?"
+	case d.BudgetScope == "":
+		return "budget_scope", "Это бюджет за всю компанию или на одного человека?"
+	default:
+		return "", ""
+	}
+}
+
+func activeQuote(offers []inventory.Quote, id string) *inventory.Quote {
+	for _, offer := range offers {
+		if id == "" || id == offer.OfferID {
+			return &offer
+		}
+	}
+	return nil
+}
+
+func (h chat) execute(ctx context.Context, a platform.Actor, id string, result decision, guest GuestContext,
+	state *turnState, bookingID string) (Msg, error) {
+	reply := Msg{MessageID: "agent:" + id, Kind: "text", Role: "agent"}
+	switch result.Action {
+	case "draft":
+		patch := result.Patch
+		if patch.ServiceID != "" {
+			for _, service := range guest.Services {
+				if service.ServiceID == patch.ServiceID {
+					state.Draft.ServiceID = patch.ServiceID
+					break
+				}
+			}
+		}
+		if patch.GroupSize > 0 && patch.GroupSize <= 100 {
+			state.Draft.GroupSize = patch.GroupSize
+		}
+		if validWindows(patch.Windows) {
+			state.Draft.Windows = patch.Windows
+		}
+		if patch.BudgetMinor > 0 && patch.BudgetMinor <= 1_000_000_000 {
+			if patch.BudgetMinor != state.Draft.BudgetMinor {
+				state.Draft.BudgetScope = ""
+			}
+			state.Draft.BudgetMinor = patch.BudgetMinor
+		}
+		if patch.BudgetScope == "total" || patch.BudgetScope == "per_person" {
+			state.Draft.BudgetScope = patch.BudgetScope
+		}
+		state.Awaiting, reply.Text = draftQuestion(state.Draft)
+		if state.Awaiting != "" {
+			return reply, nil
+		}
+		d := state.Draft
+		total := d.BudgetMinor
+		if d.BudgetScope == "per_person" {
+			total *= int64(d.GroupSize)
+		}
+		p := Preferences{ServiceID: d.ServiceID, GroupSize: d.GroupSize, BudgetTotalMinor: total, Windows: d.Windows}
+		if state.RequestID == "" {
+			req, err := h.tools.CreateWaitRequest(ctx, a, CreateWaitRequest{CommandID: id, Preferences: p})
+			if err != nil {
+				return reply, err
+			}
+			state.RequestID = req.RequestID
+			reply.Text = "Заявка в листе ожидания. Когда освободятся подходящие места, предложение появится здесь."
+			return reply, nil
+		}
+		for _, current := range guest.Requests {
+			if current.RequestID != state.RequestID {
+				continue
+			}
+			_, err := h.tools.UpdateWaitRequest(ctx, a, current.RequestID, UpdateWaitRequest{
+				CommandID: id, ExpectedVersion: current.Version, Preferences: p,
+			})
+			reply.Text = "Обновили условия заявки в листе ожидания."
+			return reply, err
+		}
+		reply.Text = "Эту заявку больше нельзя изменить через чат."
+	case "search":
+		quote := activeQuote(guest.Offers, "")
+		if quote == nil || len(guest.Offers) != 1 {
+			reply.Text = "Для поиска альтернативы нужно одно действующее предложение."
+			break
+		}
+		if !validWindows([]Window{result.Window}) {
+			reply.Text = "В какой день и после какого времени поискать?"
+			break
+		}
+		options, err := h.tools.SearchAlternatives(ctx, a, SearchAlternatives{
+			OfferID: quote.OfferID, GroupSize: quote.Seats, Window: result.Window,
+		})
+		if err != nil {
+			return reply, err
+		}
+		state.Offer, state.Options = quote, nil
+		limit := result.BudgetTotalMinor
+		if limit <= 0 {
+			for _, request := range guest.Requests {
+				if request.RequestID == state.RequestID {
+					limit = request.Preferences.BudgetTotalMinor
+					break
+				}
+			}
+		}
+		for _, option := range options {
+			if limit <= 0 || option.TotalMinor <= limit {
+				state.Options = append(state.Options, option)
+			}
+			if len(state.Options) == 3 {
+				break
+			}
+		}
+		reply.Text = "Подходящих альтернатив пока нет. Первоначальное предложение действует до своего срока."
+		if len(state.Options) == 0 && len(options) != 0 {
+			reply.Text = "Найденные варианты дороже вашего бюджета. Первоначальное предложение действует до своего срока."
+		}
+		if len(state.Options) > 0 {
+			reply.Text = "Нашлись варианты. Первоначальное предложение действует до своего срока:"
+			for i, option := range state.Options {
+				when := option.StartsAt
+				if instant, err := time.Parse(time.RFC3339, when); err == nil {
+					if loc, err := time.LoadLocation(guest.Timezone); err == nil {
+						when = instant.In(loc).Format("02.01 в 15:04")
+					}
+				}
+				reply.Text += fmt.Sprintf("\n%d. %s, %d мест, %d,%02d ₽ за всех.", i+1, when, option.Seats, option.TotalMinor/100, option.TotalMinor%100)
+			}
+			reply.Text += "\nНапишите номер варианта, если хотите выбрать его."
+		}
+	case "switch":
+		if state.Offer == nil || result.Option < 1 || result.Option > len(state.Options) {
+			reply.Text = "Сначала уточните, на какой день поискать альтернативу."
+			break
+		}
+		quote := activeQuote(guest.Offers, state.Offer.OfferID)
+		if quote == nil || quote.Version != state.Offer.Version {
+			reply.Text = "Исходное предложение изменилось или истекло. Запросите актуальные варианты."
+			break
+		}
+		_, err := h.tools.SwitchOffer(ctx, a, SwitchOffer{CommandID: id, OfferID: quote.OfferID,
+			ExpectedVersion: quote.Version, ChosenOption: state.Options[result.Option-1]})
+		if err != nil {
+			return reply, err
+		}
+		state.Offer, state.Options = nil, nil
+		reply.Text = "Студия подтвердила доступность выбранного занятия. Новое предложение появится в чате."
+	case "payment":
+		if bookingID == "" {
+			reply.Text = "В чате ещё нет брони со счётом."
+			break
+		}
+		invoice, err := h.tools.CheckDepositInvoice(ctx, a, bookingID)
+		if err != nil {
+			return reply, err
+		}
+		reply.BookingID = bookingID
+		switch invoice.State {
+		case "PAID":
+			reply.Text = "Оплата подтверждена."
+		case "PENDING":
+			reply.Text = "Счёт ожидает оплаты."
+		case "CANCELED":
+			reply.Text = "Счёт отменён."
+		default:
+			reply.Text = "Проверяем оплату."
+		}
+	default:
+		reply.Text = strings.TrimSpace(result.Reply)
+		if reply.Text == "" {
+			reply.Text = "Расскажите, на какое занятие вы хотите попасть."
+		}
+	}
+	return reply, nil
+}
