@@ -1,19 +1,28 @@
+
 import { useEffect, useRef, useState } from 'react'
+
 import {
   studio,
   checked,
-  money,
-  date,
   problem,
   type Results,
-  type Schedule,
+  type Schedule as ScheduleData,
 } from '../../api/client'
 
+import { Sidebar, type StudioPage } from './components/Sidebar'
+import { Header } from './components/Header'
+import { Overview } from './pages/Overview'
+import { Schedule } from './pages/Schedule'
+
+import './studio.css'
+
 export function Studio() {
-  const [schedule, setSchedule] = useState<Schedule>()
+  const [schedule, setSchedule] = useState<ScheduleData>()
   const [results, setResults] = useState<Results>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [page, setPage] = useState<StudioPage>('overview')
+
   const commands = useRef(new Map<string, string>())
 
   async function load() {
@@ -21,12 +30,15 @@ export function Studio() {
       studio.GET('/studio/schedule'),
       studio.GET('/studio/results'),
     ])
+
     setSchedule(checked(sessions))
     setResults(checked(sales))
   }
+
   async function refresh() {
     setBusy(true)
     setError('')
+
     try {
       await load()
     } catch (e) {
@@ -35,6 +47,7 @@ export function Studio() {
       setBusy(false)
     }
   }
+
   useEffect(() => {
     void refresh()
   }, [])
@@ -42,8 +55,12 @@ export function Studio() {
   async function cancel(id: string) {
     setBusy(true)
     setError('')
-    const key = commands.current.get(id) ?? crypto.randomUUID()
+
+    const key =
+      commands.current.get(id) ?? crypto.randomUUID()
+
     commands.current.set(id, key)
+
     try {
       checked(
         await studio.POST('/studio/bookings/{id}/cancel', {
@@ -51,6 +68,7 @@ export function Studio() {
           body: { command_id: key },
         }),
       )
+
       await load()
     } catch (e) {
       setError(problem(e))
@@ -58,63 +76,42 @@ export function Studio() {
       setBusy(false)
     }
   }
+
   return (
-    <section>
-      <div className="title-row">
-        <h1>Кабинет студии</h1>
-        <button className="secondary" disabled={busy} onClick={refresh}>
-          Обновить
-        </button>
-      </div>
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {results && (
-        <dl className="metrics">
-          <div>
-            <dt>Повторно занятые места</dt>
-            <dd>{results.rebooked_seats}</dd>
-          </div>
-          <div>
-            <dt>Подтверждённые брони</dt>
-            <dd>{results.confirmed_bookings}</dd>
-          </div>
-          <div>
-            <dt>Стоимость броней</dt>
-            <dd>{money(results.booking_value_minor)}</dd>
-          </div>
-          <div>
-            <dt>Получено предоплат</dt>
-            <dd>{money(results.received_deposits_minor)}</dd>
-          </div>
-        </dl>
-      )}
-      <div className="sheet">
-        <div className="sheet-head">
-          <h2>Расписание</h2>
-          <small>Время московское</small>
+    <div className="studio-app">
+      <Sidebar page={page} onNavigate={setPage} />
+
+      <div className="fs-main">
+        <Header
+          page={page}
+          busy={busy}
+          onRefresh={refresh}
+        />
+
+        <div className="fs-content">
+          {error && (
+            <div className="fs-error" role="alert">
+              {error}
+            </div>
+          )}
+
+          {page === 'overview' && (
+            <Overview
+              results={results}
+              schedule={schedule}
+              onOpenSchedule={() => setPage('schedule')}
+            />
+          )}
+
+          {page === 'schedule' && (
+            <Schedule
+              schedule={schedule}
+              busy={busy}
+              onCancel={cancel}
+            />
+          )}
         </div>
-        {!schedule && !error && <p className="inset">Загружаем занятия…</p>}
-        {schedule?.sessions.length === 0 && <p className="inset">Занятий пока нет.</p>}
-        {schedule?.sessions.map((s) => (
-          <article key={s.session_id} className="session">
-            <h3>{date(s.starts_at)}</h3>
-            <p>Свободных мест: {s.free_seats}</p>
-            {s.bookings.map((b) => (
-              <div className="row" key={b.booking_id}>
-                <span>
-                  Запись {b.booking_id} · мест: {b.seats}
-                </span>
-                <button className="secondary" disabled={busy} onClick={() => cancel(b.booking_id)}>
-                  Отменить запись
-                </button>
-              </div>
-            ))}
-          </article>
-        ))}
       </div>
-    </section>
+    </div>
   )
 }
