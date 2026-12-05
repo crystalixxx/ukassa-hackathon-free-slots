@@ -1,0 +1,2423 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FreeSlot — контракт первого прогона",
+    "version": "0.1.0",
+    "description": "Переданные примеры одного маршрута иллюстрируют возможные состояния, а не сценарий подряд вызванных операций. Цены и области доступа сервер проверяет на своём состоянии."
+  },
+  "tags": [
+    {
+      "name": "Чат гостя"
+    },
+    {
+      "name": "Лист ожидания"
+    },
+    {
+      "name": "Предложения и бронирования"
+    },
+    {
+      "name": "Платежи"
+    },
+    {
+      "name": "Кабинет студии"
+    },
+    {
+      "name": "События"
+    }
+  ],
+  "paths": {
+    "/guest/messages": {
+      "post": {
+        "operationId": "post_guest_messages",
+        "summary": "Отправить сообщение гостя",
+        "x-owner": 2,
+        "tags": [
+          "Чат гостя"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "message_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "message_id": "msg-01"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "message_id",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "message_id": "msg-01",
+                "text": "В пятницу можем. Посмотри лучше субботу после четырёх до 5 500 за двоих. Если там дороже, оставь пятницу."
+              }
+            }
+          }
+        },
+        "description": "Повтор с тем же message_id и текстом возвращает прежний идентификатор. Другой текст с тем же идентификатором вызывает command_conflict."
+      },
+      "get": {
+        "operationId": "get_guest_messages",
+        "summary": "Прочитать новые сообщения",
+        "x-owner": 2,
+        "tags": [
+          "Чат гостя"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Msg"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Курсор последнего доставленного сообщения. На пустой странице сохраняет after, а в начале пустой истории равен пустой строке."
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "next_cursor"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "messages": [
+                    {
+                      "message_id": "msg-request-01",
+                      "kind": "text",
+                      "role": "guest",
+                      "text": "Ищем два места в пятницу."
+                    },
+                    {
+                      "message_id": "msg-off-01",
+                      "kind": "offer",
+                      "text": "Два места в пятницу",
+                      "offer": {
+                        "offer_id": "off-fri-01",
+                        "version": 1,
+                        "session_id": "ses-fri-01",
+                        "starts_at": "2026-12-11T16:30:00Z",
+                        "seats": 2,
+                        "total_minor": 500000,
+                        "deposit_minor": 100000,
+                        "currency": "RUB",
+                        "valid_until": "2026-12-11T14:05:00Z"
+                      }
+                    },
+                    {
+                      "message_id": "msg-inv-01",
+                      "kind": "invoice",
+                      "text": "Предоплата за двоих — 1 000 ₽.",
+                      "booking_id": "book-fri-01",
+                      "invoice": {
+                        "booking_id": "book-fri-01",
+                        "state": "PENDING",
+                        "invoice_id": "inv-test-01",
+                        "url": "https://example.invalid/invoice/inv-test-01",
+                        "amount_minor": 100000,
+                        "currency": "RUB"
+                      }
+                    }
+                  ],
+                  "next_cursor": "msg-inv-01"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          }
+        },
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Курсор из предыдущей страницы. Без after чтение начинается с начала истории."
+          }
+        ]
+      }
+    },
+    "/internal/events": {
+      "post": {
+        "operationId": "post_internal_events",
+        "summary": "Сохранить событие в inbox",
+        "x-owner": 2,
+        "tags": [
+          "События"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Event"
+              },
+              "example": {
+                "event_id": "evt-1",
+                "type": "OfferReady",
+                "studio_id": "studio-clay",
+                "guest_id": "guest-pair",
+                "aggregate_id": "off-fri-01",
+                "version": 1,
+                "payload": {
+                  "offer_id": "off-fri-01",
+                  "version": 1,
+                  "session_id": "ses-fri-01",
+                  "starts_at": "2026-12-11T16:30:00Z",
+                  "seats": 2,
+                  "total_minor": 500000,
+                  "deposit_minor": 100000,
+                  "currency": "RUB",
+                  "valid_until": "2026-12-11T14:05:00Z"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/guest-context": {
+      "get": {
+        "operationId": "get_internal_guest_context",
+        "summary": "Получить текущую заявку и активное предложение",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WaitRequest"
+                      }
+                    },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Quote"
+                      }
+                    }
+                  },
+                  "required": [
+                    "timezone",
+                    "requests",
+                    "offers"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "timezone": "Europe/Moscow",
+                  "requests": [
+                    {
+                      "request_id": "req-01",
+                      "version": 1,
+                      "preferences": {
+                        "service_id": "wheel",
+                        "group_size": 2,
+                        "budget_total_minor": 600000,
+                        "windows": [
+                          {
+                            "weekdays": [
+                              1,
+                              2,
+                              3,
+                              4,
+                              5
+                            ],
+                            "earliest_local": "19:00"
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "offers": [
+                    {
+                      "offer_id": "off-fri-01",
+                      "version": 1,
+                      "session_id": "ses-fri-01",
+                      "starts_at": "2026-12-11T16:30:00Z",
+                      "seats": 2,
+                      "total_minor": 500000,
+                      "deposit_minor": 100000,
+                      "currency": "RUB",
+                      "valid_until": "2026-12-11T14:05:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ]
+      }
+    },
+    "/internal/wait-requests": {
+      "post": {
+        "operationId": "post_internal_wait_requests",
+        "summary": "Зарегистрировать заявки в очереди",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitRequest"
+                },
+                "example": {
+                  "request_id": "req-01",
+                  "version": 1,
+                  "preferences": {
+                    "service_id": "wheel",
+                    "group_size": 2,
+                    "budget_total_minor": 600000,
+                    "windows": [
+                      {
+                        "weekdays": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5
+                        ],
+                        "earliest_local": "19:00"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "preferences": {
+                    "$ref": "#/components/schemas/Preferences"
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "preferences"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-wait-01",
+                "preferences": {
+                  "service_id": "wheel",
+                  "group_size": 2,
+                  "budget_total_minor": 600000,
+                  "windows": [
+                    {
+                      "weekdays": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5
+                      ],
+                      "earliest_local": "19:00"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ]
+      }
+    },
+    "/internal/wait-requests/{id}": {
+      "patch": {
+        "operationId": "patch_internal_wait_requests_id",
+        "summary": "Изменить условия; опционально отклонить текущий оффер",
+        "x-owner": 1,
+        "tags": [
+          "Лист ожидания"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitRequest"
+                },
+                "example": {
+                  "request_id": "req-01",
+                  "version": 2,
+                  "preferences": {
+                    "service_id": "wheel",
+                    "group_size": 2,
+                    "budget_total_minor": 600000,
+                    "windows": [
+                      {
+                        "weekdays": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5
+                        ],
+                        "earliest_local": "19:00"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "preferences": {
+                    "$ref": "#/components/schemas/Preferences"
+                  },
+                  "decline_offer_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "expected_version",
+                  "preferences"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-change",
+                "expected_version": 1,
+                "preferences": {
+                  "service_id": "wheel",
+                  "group_size": 2,
+                  "budget_total_minor": 600000,
+                  "windows": [
+                    {
+                      "weekdays": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5
+                      ],
+                      "earliest_local": "19:00"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/tools/search_alternatives": {
+      "post": {
+        "operationId": "post_internal_tools_search_alternatives",
+        "summary": "Запросить варианты без удержания мест",
+        "x-owner": 1,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Option"
+                      }
+                    }
+                  },
+                  "required": [
+                    "options"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "options": [
+                    {
+                      "session_id": "ses-sat-01",
+                      "starts_at": "2026-12-12T14:00:00Z",
+                      "seats": 2,
+                      "total_minor": 540000,
+                      "deposit_minor": 100000,
+                      "currency": "RUB"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "offer_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "window": {
+                    "$ref": "#/components/schemas/Window"
+                  },
+                  "group_size": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "offer_id",
+                  "window",
+                  "group_size"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "offer_id": "off-fri-01",
+                "window": {
+                  "weekdays": [
+                    6
+                  ],
+                  "earliest_local": "16:00"
+                },
+                "group_size": 2
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ]
+      }
+    },
+    "/internal/tools/switch_offer": {
+      "post": {
+        "operationId": "post_internal_tools_switch_offer",
+        "summary": "Атомарно заменить оффер после выбора гостя, повторно проверив цену и места",
+        "x-owner": 1,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                },
+                "example": {
+                  "offer_id": "off-sat-01",
+                  "version": 1,
+                  "session_id": "ses-sat-01",
+                  "starts_at": "2026-12-12T14:00:00Z",
+                  "seats": 2,
+                  "total_minor": 540000,
+                  "deposit_minor": 100000,
+                  "currency": "RUB",
+                  "valid_until": "2026-12-11T14:05:00Z"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "offer_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "chosen_option": {
+                    "$ref": "#/components/schemas/Option"
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "offer_id",
+                  "expected_version",
+                  "chosen_option"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-switch-01",
+                "offer_id": "off-fri-01",
+                "expected_version": 1,
+                "chosen_option": {
+                  "session_id": "ses-sat-01",
+                  "starts_at": "2026-12-12T14:00:00Z",
+                  "seats": 2,
+                  "total_minor": 540000,
+                  "deposit_minor": 100000,
+                  "currency": "RUB"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ]
+      }
+    },
+    "/guest/offers/{id}/decline": {
+      "post": {
+        "operationId": "post_guest_offers_id_decline",
+        "summary": "Отклонить дату",
+        "x-owner": 1,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "offer_expired": {
+                    "value": {
+                      "code": "offer_expired",
+                      "message": "Срок предложения истёк."
+                    }
+                  },
+                  "stale_version": {
+                    "value": {
+                      "code": "stale_version",
+                      "message": "Условия предложения изменились."
+                    }
+                  },
+                  "command_conflict": {
+                    "value": {
+                      "code": "command_conflict",
+                      "message": "Этот ключ уже использован для другой команды."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "expected_version"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-decline",
+                "expected_version": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guest/offers/{id}/accept": {
+      "post": {
+        "operationId": "post_guest_offers_id_accept",
+        "summary": "Зафиксировать согласие, создать бронь и резерв",
+        "x-owner": 3,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingStatus"
+                },
+                "example": {
+                  "booking_id": "book-fri-01",
+                  "offer_id": "off-fri-01",
+                  "status": "AWAITING_PAYMENT"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "offer_expired": {
+                    "value": {
+                      "code": "offer_expired",
+                      "message": "Срок предложения истёк."
+                    }
+                  },
+                  "stale_version": {
+                    "value": {
+                      "code": "stale_version",
+                      "message": "Условия предложения изменились."
+                    }
+                  },
+                  "command_conflict": {
+                    "value": {
+                      "code": "command_conflict",
+                      "message": "Этот ключ уже использован для другой команды."
+                    }
+                  },
+                  "places_unavailable": {
+                    "value": {
+                      "code": "places_unavailable",
+                      "message": "Свободных мест для всей группы уже нет."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "expected_version"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-accept",
+                "expected_version": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guest/bookings/{id}": {
+      "get": {
+        "operationId": "get_guest_bookings_id",
+        "summary": "Текущее состояние брони",
+        "x-owner": 3,
+        "tags": [
+          "Предложения и бронирования"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingStatus"
+                },
+                "examples": {
+                  "awaiting_invoice": {
+                    "value": {
+                      "booking_id": "book-fri-01",
+                      "offer_id": "off-fri-01",
+                      "status": "AWAITING_PAYMENT"
+                    }
+                  },
+                  "pending_with_link": {
+                    "value": {
+                      "booking_id": "book-fri-01",
+                      "offer_id": "off-fri-01",
+                      "status": "AWAITING_PAYMENT",
+                      "invoice": {
+                        "booking_id": "book-fri-01",
+                        "state": "PENDING",
+                        "invoice_id": "inv-test-01",
+                        "url": "https://example.invalid/invoice/inv-test-01",
+                        "amount_minor": 100000,
+                        "currency": "RUB"
+                      }
+                    }
+                  },
+                  "review_without_link": {
+                    "value": {
+                      "booking_id": "book-fri-01",
+                      "offer_id": "off-fri-01",
+                      "status": "AWAITING_PAYMENT",
+                      "invoice": {
+                        "booking_id": "book-fri-01",
+                        "state": "REVIEW",
+                        "amount_minor": 100000,
+                        "currency": "RUB"
+                      }
+                    }
+                  },
+                  "confirmed": {
+                    "value": {
+                      "booking_id": "book-fri-01",
+                      "offer_id": "off-fri-01",
+                      "status": "CONFIRMED",
+                      "invoice": {
+                        "booking_id": "book-fri-01",
+                        "state": "PAID",
+                        "invoice_id": "inv-test-01",
+                        "amount_minor": 100000,
+                        "currency": "RUB"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/internal/tools/issue_deposit_invoice": {
+      "post": {
+        "operationId": "post_internal_tools_issue_deposit_invoice",
+        "summary": "Выпустить один счёт на согласованную предоплату",
+        "x-owner": 3,
+        "tags": [
+          "Платежи"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                },
+                "example": {
+                  "booking_id": "book-fri-01",
+                  "state": "PENDING",
+                  "invoice_id": "inv-test-01",
+                  "url": "https://example.invalid/invoice/inv-test-01",
+                  "amount_minor": 100000,
+                  "currency": "RUB"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "booking_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "command_id",
+                  "booking_id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-invoice",
+                "booking_id": "book-fri-01"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ]
+      }
+    },
+    "/internal/tools/check_deposit_invoice": {
+      "post": {
+        "operationId": "post_internal_tools_check_deposit_invoice",
+        "summary": "Проверить привязанный счёт через MCP",
+        "x-owner": 3,
+        "tags": [
+          "Платежи"
+        ],
+        "security": [
+          {
+            "Service": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                },
+                "example": {
+                  "booking_id": "book-fri-01",
+                  "state": "PAID",
+                  "invoice_id": "inv-test-01",
+                  "amount_minor": 100000,
+                  "currency": "RUB"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/PaymentUnavailable"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "booking_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "booking_id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "booking_id": "book-fri-01"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DelegatedStudio"
+          },
+          {
+            "$ref": "#/components/parameters/DelegatedGuest"
+          }
+        ]
+      }
+    },
+    "/studio/schedule": {
+      "get": {
+        "operationId": "get_studio_schedule",
+        "summary": "Расписание текущей студии с существующими записями",
+        "x-owner": 4,
+        "tags": [
+          "Кабинет студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "session_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "starts_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "free_seats": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "bookings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "booking_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "seats": {
+                                  "type": "integer",
+                                  "minimum": 1
+                                }
+                              },
+                              "required": [
+                                "booking_id",
+                                "seats"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "session_id",
+                          "starts_at",
+                          "free_seats",
+                          "bookings"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "sessions"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "sessions": [
+                    {
+                      "session_id": "ses-fri-01",
+                      "starts_at": "2026-12-11T16:30:00Z",
+                      "free_seats": 0,
+                      "bookings": [
+                        {
+                          "booking_id": "seed-1",
+                          "seats": 1
+                        },
+                        {
+                          "booking_id": "seed-2",
+                          "seats": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/studio/bookings/{id}/cancel": {
+      "post": {
+        "operationId": "post_studio_bookings_id_cancel",
+        "summary": "Записать отмену исходной брони через команду ядра",
+        "x-owner": 4,
+        "tags": [
+          "Кабинет студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "ok": true
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "command_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "command_id"
+                ],
+                "additionalProperties": false
+              },
+              "example": {
+                "command_id": "cmd-cancel-1"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/studio/results": {
+      "get": {
+        "operationId": "get_studio_results",
+        "summary": "Итог для выбранного студией набора занятий",
+        "x-owner": 4,
+        "tags": [
+          "Кабинет студии"
+        ],
+        "security": [
+          {
+            "Session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rebooked_seats": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "confirmed_bookings": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "booking_value_minor": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "received_deposits_minor": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "currency": {
+                      "type": "string",
+                      "enum": [
+                        "RUB"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "rebooked_seats",
+                    "confirmed_bookings",
+                    "booking_value_minor",
+                    "received_deposits_minor",
+                    "currency"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "rebooked_seats": 2,
+                  "confirmed_bookings": 1,
+                  "booking_value_minor": 500000,
+                  "received_deposits_minor": 100000,
+                  "currency": "RUB"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Конфликт версии или состояния",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "Session": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Гостевая сессия для /guest/* или сессия администратора студии для /studio/*. Сервер определяет студию и права из проверенной сессии."
+      },
+      "Service": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Служебная аутентификация для /internal/* с доверенным контекстом студии и гостя."
+      }
+    },
+    "schemas": {
+      "Quote": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seats": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "total_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deposit_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          },
+          "valid_until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "offer_id",
+          "version",
+          "session_id",
+          "starts_at",
+          "seats",
+          "total_minor",
+          "deposit_minor",
+          "currency",
+          "valid_until"
+        ],
+        "additionalProperties": false
+      },
+      "Option": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seats": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "total_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deposit_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "starts_at",
+          "seats",
+          "total_minor",
+          "deposit_minor",
+          "currency"
+        ],
+        "additionalProperties": false
+      },
+      "BookingStatus": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offer_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AWAITING_PAYMENT",
+              "CONFIRMED",
+              "CANCELED"
+            ]
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/Invoice"
+          }
+        },
+        "required": [
+          "booking_id",
+          "offer_id",
+          "status"
+        ],
+        "additionalProperties": false,
+        "description": "Текущее состояние заказа. После появления платёжной операции содержит invoice с тем же booking_id."
+      },
+      "Invoice": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ISSUING",
+              "PENDING",
+              "PAID",
+              "CANCELED",
+              "REVIEW"
+            ]
+          },
+          "invoice_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Ссылка для оплаты действующего счёта в состоянии PENDING."
+          },
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          }
+        },
+        "required": [
+          "booking_id",
+          "state",
+          "amount_minor",
+          "currency"
+        ],
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "url": {
+            "properties": {
+              "state": {
+                "const": "PENDING"
+              }
+            },
+            "required": [
+              "invoice_id"
+            ]
+          }
+        }
+      },
+      "Msg": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "offer",
+              "invoice",
+              "confirmation"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/Quote"
+          },
+          "booking_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/Invoice"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "agent"
+            ],
+            "description": "Автор текстовой реплики в истории диалога."
+          }
+        },
+        "required": [
+          "message_id",
+          "kind",
+          "text"
+        ],
+        "additionalProperties": false,
+        "description": "Сообщения о счёте и подтверждении ссылаются на booking_id. При открытии клиент читает актуальное состояние через GET /guest/bookings/{id}.",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "text"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "role"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "offer"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "offer"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "invoice",
+                    "confirmation"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "booking_id"
+              ]
+            }
+          }
+        ]
+      },
+      "Window": {
+        "type": "object",
+        "properties": {
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
+            }
+          },
+          "earliest_local": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          }
+        },
+        "required": [
+          "weekdays",
+          "earliest_local"
+        ],
+        "additionalProperties": false
+      },
+      "Preferences": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "group_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "budget_total_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Window"
+            }
+          }
+        },
+        "required": [
+          "service_id",
+          "group_size",
+          "budget_total_minor",
+          "windows"
+        ],
+        "additionalProperties": false
+      },
+      "WaitRequest": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          }
+        },
+        "required": [
+          "request_id",
+          "version",
+          "preferences"
+        ],
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "offer_expired",
+              "places_unavailable",
+              "stale_version",
+              "command_conflict",
+              "checkout_not_authorized",
+              "forbidden",
+              "not_found",
+              "validation_failed",
+              "payment_unavailable",
+              "not_implemented",
+              "internal_error",
+              "unavailable"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "Event": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "event_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "OfferReady"
+              },
+              "studio_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "guest_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "aggregate_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "payload": {
+                "$ref": "#/components/schemas/Quote"
+              }
+            },
+            "required": [
+              "event_id",
+              "type",
+              "studio_id",
+              "guest_id",
+              "aggregate_id",
+              "version",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "CheckoutAuthorized"
+              },
+              "studio_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "guest_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "aggregate_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "booking_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "offer_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "deposit_minor": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "currency": {
+                    "type": "string",
+                    "enum": [
+                      "RUB"
+                    ]
+                  }
+                },
+                "required": [
+                  "booking_id",
+                  "offer_id",
+                  "deposit_minor",
+                  "currency"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event_id",
+              "type",
+              "studio_id",
+              "guest_id",
+              "aggregate_id",
+              "version",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "InvoiceReady"
+              },
+              "studio_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "guest_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "aggregate_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "payload": {
+                "$ref": "#/components/schemas/Invoice",
+                "properties": {
+                  "state": {
+                    "const": "PENDING"
+                  }
+                },
+                "required": [
+                  "url",
+                  "invoice_id"
+                ]
+              }
+            },
+            "required": [
+              "event_id",
+              "type",
+              "studio_id",
+              "guest_id",
+              "aggregate_id",
+              "version",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "const": "BookingConfirmed"
+              },
+              "studio_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "guest_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "aggregate_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "payload": {
+                "$ref": "#/components/schemas/BookingStatus",
+                "properties": {
+                  "status": {
+                    "const": "CONFIRMED"
+                  }
+                }
+              }
+            },
+            "required": [
+              "event_id",
+              "type",
+              "studio_id",
+              "guest_id",
+              "aggregate_id",
+              "version",
+              "payload"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "responses": {
+      "Forbidden": {
+        "description": "Нет доступа к объекту",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "forbidden",
+              "message": "Доступ запрещён."
+            }
+          }
+        }
+      },
+      "InvalidRequest": {
+        "description": "Ошибка параметров запроса",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "validation_failed",
+              "message": "Проверьте параметры запроса."
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Объект не найден",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "not_found",
+              "message": "Запись не найдена."
+            }
+          }
+        }
+      },
+      "PaymentUnavailable": {
+        "description": "Платёжный сервис временно недоступен",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "payment_unavailable",
+              "message": "Платёжный сервис временно недоступен."
+            }
+          }
+        }
+      },
+      "NotImplemented": {
+        "description": "Маршрут зарезервирован в шаблоне. Обработчик ещё не реализован.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "code": "not_implemented",
+              "message": "Этот обработчик предстоит реализовать."
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "DelegatedStudio": {
+        "name": "X-Studio-ID",
+        "in": "header",
+        "description": "Студия из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "DelegatedGuest": {
+        "name": "X-Guest-ID",
+        "in": "header",
+        "description": "Гость из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

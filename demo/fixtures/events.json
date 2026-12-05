@@ -1,0 +1,64 @@
+[
+  {
+    "event_id": "evt-1",
+    "type": "OfferReady",
+    "studio_id": "studio-clay",
+    "guest_id": "guest-pair",
+    "aggregate_id": "off-fri-01",
+    "version": 1,
+    "payload": {
+      "offer_id": "off-fri-01",
+      "version": 1,
+      "session_id": "ses-fri-01",
+      "starts_at": "2026-12-11T16:30:00Z",
+      "seats": 2,
+      "total_minor": 500000,
+      "deposit_minor": 100000,
+      "currency": "RUB",
+      "valid_until": "2026-12-11T14:05:00Z"
+    }
+  },
+  {
+    "event_id": "evt-2",
+    "type": "CheckoutAuthorized",
+    "studio_id": "studio-clay",
+    "guest_id": "guest-pair",
+    "aggregate_id": "book-fri-01",
+    "version": 1,
+    "payload": {
+      "booking_id": "book-fri-01",
+      "offer_id": "off-fri-01",
+      "deposit_minor": 100000,
+      "currency": "RUB"
+    }
+  },
+  {
+    "event_id": "evt-3",
+    "type": "InvoiceReady",
+    "studio_id": "studio-clay",
+    "guest_id": "guest-pair",
+    "aggregate_id": "book-fri-01",
+    "version": 2,
+    "payload": {
+      "booking_id": "book-fri-01",
+      "state": "PENDING",
+      "invoice_id": "inv-test-01",
+      "url": "https://example.invalid/invoice/inv-test-01",
+      "amount_minor": 100000,
+      "currency": "RUB"
+    }
+  },
+  {
+    "event_id": "evt-4",
+    "type": "BookingConfirmed",
+    "studio_id": "studio-clay",
+    "guest_id": "guest-pair",
+    "aggregate_id": "book-fri-01",
+    "version": 3,
+    "payload": {
+      "booking_id": "book-fri-01",
+      "offer_id": "off-fri-01",
+      "status": "CONFIRMED"
+    }
+  }
+]

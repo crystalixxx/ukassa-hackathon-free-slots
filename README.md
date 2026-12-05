@@ -1,1 +1,87 @@
-# ukassa-hackathon-free-slots
+# Свободное место
+
+Шаблон для четырёх участников. Гость ведёт переписку и получает предложения в React-приложении. Студия видит расписание и отменяет исходные записи. Booking отвечает за места и предоплату, Agent хранит историю, отдельный воркер доставляет события между ними.
+
+## Запуск всей системы
+
+Из корня репозитория запустите команду. Нужен Docker с Compose v2 или новее.
+
+```sh
+docker compose up --build -d --wait
+```
+
+| Что открыть | Адрес по умолчанию |
+|---|---|
+| Чат гостя | [localhost:5173](http://localhost:5173/) |
+| Кабинет студии | [localhost:5173/studio](http://localhost:5173/studio) |
+| Swagger UI с работающим Try it out | [localhost:5173/swagger/](http://localhost:5173/swagger/) |
+| Booking API и Agent API | [Booking health](http://localhost:8081/healthz) · [Agent health](http://localhost:8082/healthz) |
+| Спецификация из запущенного сервиса | [openapi.json](http://localhost:5173/api/openapi.json) |
+
+Compose подготовит PostgreSQL, схемы `booking` и `agent` с отдельными ролями входа `booking_dev` и `agent_dev`, применит миграции и загрузит две исходные записи в пятничное занятие. `docker compose down` остановит сервисы и сохранит данные. Для других портов скопируйте [.env.example](.env.example) в `.env` перед запуском. В браузере используйте соответствующий `WEB_PORT`.
+
+## Что можно попробовать сразу
+
+1. Отправьте сообщение в чате и перезагрузите страницу. История хранится в PostgreSQL. Доставка новой реплики или карточки отображается при следующем чтении по курсору.
+2. Откройте кабинет и отмените исходную запись. Свободных мест станет на одно больше. Повтор той же команды безопасен. Стоимость и предоплата в отчёте считаются по подтверждённым заказам.
+3. Выполните `make demo-offer`. Команда кладёт пример `OfferReady` в outbox Booking. Воркер доставит его в inbox Agent, а в чате появится карточка предложения. При повторном запуске карточка останется одна. Это ручная подача фикстуры для разработки до подключения автоматического подбора.
+4. В Swagger нажмите **Authorize** и введите токен без префикса `Bearer`. Для `Session` используйте `local-guest` на гостевых маршрутах или `local-studio` на маршрутах кабинета. Для `Service` используйте `local-service` или значение `SERVICE_TOKEN` из `.env`. Эти учётные данные предназначены для локальной демостудии.
+
+Шаблон сохраняет сообщения, события и отмены. Checkout уже обрабатывает команду принятия и записывает согласие, бронь и событие в одной транзакции с резервом. Для рабочего резерва нужна SQL-реализация InventoryPort. Подбор, ход LLM и платежи через MCP ЮKassa остаются задачами участников. Зарезервированные HTTP-операции возвращают `501 not_implemented` и отмечены этим ответом в Swagger. Нажатие «Забронировать» на демонстрационной карточке позволяет проверить отображение этой ошибки.
+
+## Где продолжать каждому участнику
+
+| Участник | Точки входа | Первая самостоятельная задача |
+|---|---|---|
+| 1 · Inventory и сборка Booking | [Inventory](internal/booking/inventory/), [сборка](cmd/booking/main.go), [запись в outbox](internal/booking/platform/outbox.go), [доставка](internal/booking/worker/), [миграции](migrations/inventory/) | Добавить подбор пары после двух отмен и записывать `OfferReady` из своей транзакции. Реализовать [InventoryPort](internal/booking/checkout/inventory.go) для Checkout. |
+| 2 · Agent и гостевой чат | [Agent](internal/agent/), [чат React](web/src/features/chat/), [миграции](migrations/agent/) | Подключить ход LLM к принятой реплике, сохранить ответ и проверить выбор действия на двух [субботних фикстурах](demo/fixtures/). |
+| 3 · Checkout и платежи | [Checkout](internal/booking/checkout/), [карточка React](web/src/features/checkout/), [миграции](migrations/checkout/) | Использовать тест принятия с подменой InventoryPort для разработки платежей. Подключить выпуск и проверку счёта через платёжный адаптер. |
+| 4 · Кабинет и демо | [Studio API](internal/booking/studio/), [кабинет React](web/src/features/studio/), [демоданные и smoke](demo/) | Расширить расписание и отчёт, добавить второй набор занятий. Кабинет уже использует интерфейсы чтения Inventory и Checkout. |
+
+Два API имеют отдельные процессы. Inventory, Checkout и Studio регистрируют обработчики внутри Booking. Новый маршрут добавляйте в соответствующий модуль. Общую форму ответа сначала меняйте в [OpenAPI](api/openapi.json).
+
+**Как работать с подменами.** В [Booking](cmd/booking/main.go) конструктор `checkout.New(db, inventory)` получает реализацию InventoryPort. [Тест Checkout](internal/booking/checkout/accept_test.go) подставляет свой Inventory и проверяет успешный commit и откат при ошибке. В [Agent](cmd/agent/main.go) регистрация принимает [BookingTools](internal/agent/booking.go). Участник 2 может передать свою реализацию с ответами для нужного сценария. Рабочий HTTP-клиент использует `BOOKING_URL` и `SERVICE_TOKEN`. Команда чата `/offers` вызывает чтение контекста гостя. [Тест Agent](internal/agent/booking_test.go) показывает, как получить карточку из подмены. Оба примера запускаются без соседних сервисов и БД.
+
+```sh
+go test ./internal/booking/checkout ./internal/agent
+```
+
+## Разработка отдельных частей
+
+Для запуска инструментов на хосте нужны Go 1.24+, Node.js 22.12+ и npm. `make` сокращает команды из [Makefile](Makefile). Python 3 используется только для HTTP smoke-теста.
+
+**Только фронтенд.** Поднимите серверы с БД и запустите Vite с горячей перезагрузкой.
+
+```sh
+docker compose up --build -d --wait booking agent booking-worker
+npm --prefix web ci
+make web
+```
+
+Vite направляет `/api/guest/messages` и `/api/internal/events` в Agent, остальные `/api/*` — в Booking. Префикс снимается перед отправкой. Для других адресов задайте переменные `AGENT_URL` и `BOOKING_URL` при запуске Vite. В полном Compose изменения в `web/src/` также видны сразу.
+
+**Go-сервисы на хосте.** Из остановленного стека поднимите одну БД и примените миграции.
+
+```sh
+make db
+make migrate
+```
+
+В отдельных терминалах запускайте `make booking`, `make agent` и `make worker` по мере необходимости. Значения по умолчанию подходят для Compose-БД на порту 55432. Для другой БД задайте `BOOKING_DATABASE_URL` и `AGENT_DATABASE_URL`. Адреса HTTP-серверов меняются через `BOOKING_ADDR` и `AGENT_ADDR`, адрес Agent для воркера — через `AGENT_URL`. Для демонстрации outbox с нативным Booking выполните `go run ./cmd/demo-offer < demo/fixtures/events.json`.
+
+**Миграции.** Добавьте следующий SQL-файл вида `002_название.sql` в каталог своего модуля и выполните `make migrate` либо `docker compose up --build migrate`. Журнал учитывает модуль и имя файла. Каждая миграция и её отметка применяются в одной транзакции. Подготовленные демоданные обновляйте новым номером в `demo/`.
+
+## Контракты и проверки
+
+[api/openapi.json](api/openapi.json) — общий источник для Swagger, типов клиента и схемы проверки событий. После изменения контракта выполните команды ниже и включите обновлённый [schema.d.ts](web/src/api/schema.d.ts) в то же изменение.
+
+```sh
+npm --prefix web ci
+make generate
+make test
+make build
+```
+
+`make test` проверяет Go-модуль приложения, запускает `go vet` и выявляет расхождения с типами фронтенда. `make build` собирает Go-программы, проверяет TypeScript и упаковывает React и Swagger. Для работающего стека `make smoke` проверяет маршруты через Vite, разграничение ролей, историю, повторную отправку и кабинет. Smoke добавляет одну тестовую реплику. Адрес переопределяется через `WEB_URL`.
+
+[Архитектура и зоны ответственности](docs/architecture.md) · [Схемы взаимодействия фронтенда и бэкенда](docs/frontend-backend.md) · [Описание контрактов и фикстур](docs/api.md)

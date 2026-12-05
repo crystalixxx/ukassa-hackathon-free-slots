@@ -1,0 +1,29 @@
+package main
+
+import (
+	"log"
+
+	"freeslot.local/app/internal/booking/checkout"
+	"freeslot.local/app/internal/booking/inventory"
+	"freeslot.local/app/internal/booking/studio"
+	"freeslot.local/app/internal/platform"
+)
+
+func main() {
+	ctx, stop := platform.Context()
+	defer stop()
+	db, err := platform.OpenDB(ctx, "booking")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	mux := platform.Mux(db)
+	inv := inventory.Inventory{DB: db}
+	orders := checkout.New(db, inv)
+	inv.Register(mux)
+	orders.Register(mux)
+	studio.Register(mux, inv, orders)
+	if err := platform.Serve(ctx, platform.Env("BOOKING_ADDR", "127.0.0.1:8081"), mux); err != nil {
+		log.Fatal(err)
+	}
+}

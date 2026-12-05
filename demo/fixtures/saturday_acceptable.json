@@ -1,0 +1,28 @@
+{
+  "fixture_now": "2026-12-11T14:00:00Z",
+  "studio_id": "studio-clay",
+  "guest_id": "guest-pair",
+  "timezone": "Europe/Moscow",
+  "utterance": "В пятницу можем. Посмотри лучше субботу после четырёх до 5 500 за двоих. Если там дороже, оставь пятницу.",
+  "budget_minor": 550000,
+  "friday_offer": {
+    "offer_id": "off-fri-01",
+    "version": 1,
+    "session_id": "ses-fri-01",
+    "starts_at": "2026-12-11T16:30:00Z",
+    "seats": 2,
+    "total_minor": 500000,
+    "deposit_minor": 100000,
+    "currency": "RUB",
+    "valid_until": "2026-12-11T14:05:00Z"
+  },
+  "saturday_option": {
+    "session_id": "ses-sat-01",
+    "starts_at": "2026-12-12T14:00:00Z",
+    "seats": 2,
+    "total_minor": 540000,
+    "deposit_minor": 100000,
+    "currency": "RUB"
+  },
+  "expected_action": "offer_saturday_and_ask"
+}

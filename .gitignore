@@ -22,7 +22,7 @@ profile.cov
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
-# Go workspace file
+# Local Go workspace
 go.work
 go.work.sum
 
@@ -32,3 +32,7 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Vite
+web/node_modules/
+web/dist/

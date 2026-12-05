@@ -1,0 +1,97 @@
+name: freeslot
+x-go: &go
+  image: ${COMPOSE_PROJECT_NAME:-freeslot}-backend:dev
+  pull_policy: never
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+x-booking-db: &booking-db postgres://booking_dev:booking_dev@db:5432/freeslot?sslmode=disable
+x-agent-db: &agent-db postgres://agent_dev:agent_dev@db:5432/freeslot?sslmode=disable
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: freeslot
+      POSTGRES_PASSWORD: local-bootstrap
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations/bootstrap.sql:/docker-entrypoint-initdb.d/001_roles.sql:ro
+    ports:
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "freeslot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *go
+    build: .
+    command: ["migrate", "-demo"]
+    environment:
+      BOOKING_DATABASE_URL: *booking-db
+      AGENT_DATABASE_URL: *agent-db
+    depends_on:
+      db:
+        condition: service_healthy
+  booking:
+    <<: *go
+    command: ["booking"]
+    environment:
+      BOOKING_DATABASE_URL: *booking-db
+      BOOKING_ADDR: ":8081"
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-local-service}
+    ports:
+      - "127.0.0.1:${BOOKING_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  agent:
+    <<: *go
+    command: ["agent"]
+    environment:
+      AGENT_DATABASE_URL: *agent-db
+      AGENT_ADDR: ":8082"
+      BOOKING_URL: http://booking:8081
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-local-service}
+    ports:
+      - "127.0.0.1:${AGENT_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8082/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  booking-worker:
+    <<: *go
+    command: ["booking-worker"]
+    environment:
+      BOOKING_DATABASE_URL: *booking-db
+      AGENT_URL: http://agent:8082
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-local-service}
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    environment:
+      BOOKING_URL: http://booking:8081
+      AGENT_URL: http://agent:8082
+    volumes:
+      - ./web/src:/app/web/src
+      - ./api:/app/api:ro
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:5173"
+    depends_on:
+      booking:
+        condition: service_healthy
+      agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

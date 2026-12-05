@@ -1,0 +1,160 @@
+package agent
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"freeslot.local/app/api"
+	"freeslot.local/app/internal/platform"
+	js "github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+type chat struct {
+	db     *sql.DB
+	events *js.Schema
+	tools  BookingTools
+}
+
+func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools) {
+	// Compile the checked-in event schema once at service startup.
+	doc, err := js.UnmarshalJSON(strings.NewReader(api.OpenAPI))
+	if err != nil {
+		panic(err)
+	}
+	c := js.NewCompiler()
+	c.AssertFormat()
+	const base = "urn:freeslot:openapi"
+	if err := c.AddResource(base, doc); err != nil {
+		panic(err)
+	}
+	schema, err := c.Compile(base + "#/components/schemas/Event")
+	if err != nil {
+		panic(err)
+	}
+	h := chat{db: db, events: schema, tools: tools}
+	mux.HandleFunc("GET /guest/messages", platform.Authorized(platform.GuestToken, h.history))
+	mux.HandleFunc("POST /guest/messages", platform.Authorized(platform.GuestToken, h.send))
+	mux.HandleFunc("POST /internal/events", platform.Authorized(platform.ServiceToken(), h.receive))
+}
+
+func (h chat) history(w http.ResponseWriter, r *http.Request) {
+	a := platform.DemoActor
+	after := r.URL.Query().Get("after")
+	var seq int64
+	if after != "" {
+		err := h.db.QueryRowContext(r.Context(), "SELECT seq FROM agent.messages WHERE studio_id=$1 AND guest_id=$2 AND id=$3", a.StudioID, a.GuestID, after).Scan(&seq)
+		if errors.Is(err, sql.ErrNoRows) {
+			platform.Error(w, 400, "validation_failed", "Неизвестный курсор.")
+			return
+		}
+		if err != nil {
+			platform.DBError(w, err)
+			return
+		}
+	}
+	rows, err := h.db.QueryContext(r.Context(), "SELECT id,body FROM agent.messages WHERE studio_id=$1 AND guest_id=$2 AND seq>$3 ORDER BY seq LIMIT 100", a.StudioID, a.GuestID, seq)
+	if err != nil {
+		platform.DBError(w, err)
+		return
+	}
+	defer rows.Close()
+	msgs := []json.RawMessage{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&after, &raw); err != nil {
+			platform.DBError(w, err)
+			return
+		}
+		msgs = append(msgs, raw)
+	}
+	if err := rows.Err(); err != nil {
+		platform.DBError(w, err)
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"messages": msgs, "next_cursor": after})
+}
+
+// Serialize chat appends so a committed cursor never skips an earlier, uncommitted row.
+func appendMessage(ctx context.Context, tx *sql.Tx, a platform.Actor, m Msg) (bool, error) {
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", a.StudioID, a.GuestID)
+	if err != nil {
+		return false, err
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO agent.messages (studio_id,guest_id,id,body) VALUES($1,$2,$3,$4)
+ ON CONFLICT (studio_id,guest_id,id) DO NOTHING`, a.StudioID, a.GuestID, m.MessageID, string(raw))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	var same bool
+	err = tx.QueryRowContext(ctx, "SELECT body=$4::jsonb FROM agent.messages WHERE studio_id=$1 AND guest_id=$2 AND id=$3", a.StudioID, a.GuestID, m.MessageID, string(raw)).Scan(&same)
+	if err != nil {
+		return false, err
+	}
+	if !same {
+		return false, errConflict
+	}
+	return false, nil
+}
+
+var errConflict = errors.New("identifier already used with a different payload")
+
+func complete(w http.ResponseWriter, tx *sql.Tx, err error, result any) {
+	if err == nil {
+		err = tx.Commit()
+	}
+	if errors.Is(err, errConflict) {
+		platform.Error(w, 409, "command_conflict", "Идентификатор уже использован для других данных.")
+		return
+	}
+	if err != nil {
+		platform.DBError(w, err)
+		return
+	}
+	platform.JSON(w, 200, result)
+}
+func (h chat) send(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID   string  `json:"message_id"`
+		Text *string `json:"text"`
+	}
+	if !platform.Read(w, r, &body) {
+		return
+	}
+	if body.ID == "" || body.Text == nil {
+		platform.Error(w, 400, "validation_failed", "Нужны message_id и text.")
+		return
+	}
+	actor := platform.DemoActor
+	var replies []Msg
+	if strings.TrimSpace(*body.Text) == "/offers" {
+		// A read-only tool may be retried. Never hold a DB transaction during HTTP.
+		replies = offerReplies(r.Context(), h.tools, actor)
+	}
+	tx, err := h.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		platform.DBError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	inserted, err := appendMessage(r.Context(), tx, actor, Msg{MessageID: body.ID, Kind: "text", Role: "guest", Text: *body.Text})
+	if err == nil && inserted {
+		for _, reply := range replies {
+			if _, err = appendMessage(r.Context(), tx, actor, reply); err != nil {
+				break
+			}
+		}
+	}
+	complete(w, tx, err, map[string]string{"message_id": body.ID})
+}
