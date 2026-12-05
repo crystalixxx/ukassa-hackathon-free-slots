@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { guest, checked, problem, type Message } from '../../api/client'
+import { guest, checked, problem, date, type Message } from '../../api/client'
 import { CheckoutCard } from '../checkout/CheckoutCard'
 
 export function Chat() {
@@ -82,7 +82,8 @@ export function Chat() {
               className={'bubble ' + (m.role === 'guest' ? 'outgoing' : '')}
             >
               <small>{m.role === 'guest' ? 'Вы' : 'Студия'}</small>
-              <p>{m.text}</p>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{m.text}</p>
+              {m.offer && <small>Ответьте до {date(m.offer.valid_until)} МСК</small>}
               {(m.offer || m.booking_id) && (
                 <CheckoutCard offer={m.offer} bookingId={m.booking_id} />
               )}
