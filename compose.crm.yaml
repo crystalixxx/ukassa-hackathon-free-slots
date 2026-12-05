@@ -1,0 +1,15 @@
+services:
+  crm-webhook:
+    image: ${COMPOSE_PROJECT_NAME:-freeslot}-backend:dev
+    pull_policy: never
+    command: ["crm-webhook"]
+    environment:
+      CRM_WEBHOOK_ADDR: ":8099"
+      CRM_WEBHOOK_TOKEN: ${CRM_WEBHOOK_TOKEN:?Set CRM_WEBHOOK_TOKEN in .env}
+      CRM_BOOKING_STUDIO_TOKEN: ${CRM_BOOKING_STUDIO_TOKEN:-local-studio}
+      BOOKING_URL: http://booking:8081
+    ports:
+      - "127.0.0.1:${CRM_WEBHOOK_PORT:-8099}:8099"
+    depends_on:
+      booking:
+        condition: service_healthy
