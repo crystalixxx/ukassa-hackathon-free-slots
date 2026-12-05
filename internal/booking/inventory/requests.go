@@ -140,6 +140,20 @@ func saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, i
 				return nil, err
 			}
 		}
+		// Invalidate only the open quote for this request. A stale quote lets
+		// matchStudio offer the same session again with the revised group size.
+		_, err = tx.ExecContext(ctx, `UPDATE booking.offers o SET status='stale'
+ FROM booking.wait_requests r JOIN booking.inventory_studios st ON st.id=r.studio_id
+ CROSS JOIN (SELECT $2::jsonb AS prefs) patch
+ WHERE r.id=$1 AND o.request_id=r.id AND r.preferences<>patch.prefs
+ AND o.status='open' AND o.valid_until>statement_timestamp()
+ AND (o.service_id<>patch.prefs->>'service_id'
+      OR o.seats<>(patch.prefs->>'group_size')::int
+      OR o.total_minor>(patch.prefs->>'budget_total_minor')::bigint
+      OR NOT booking.in_window(patch.prefs->'windows',o.starts_at AT TIME ZONE st.timezone))`, id, string(raw))
+		if err != nil {
+			return nil, err
+		}
 		err = tx.QueryRowContext(ctx, `UPDATE booking.wait_requests SET version=version+1,preferences=$2 WHERE id=$1 RETURNING version`, id, string(raw)).Scan(&result.Version)
 	}
 	if err != nil {

@@ -206,6 +206,66 @@ func TestPostgresMatchingAndTurns(t *testing.T) {
 	f.call(f.actor, "PATCH", path, update, 409, nil)
 }
 
+func TestPostgresPatchReconcilesOpenOffer(t *testing.T) {
+	tests := []struct {
+		name        string
+		change      func(*inventory.Preferences)
+		wantSession string
+		wantSeats   int
+	}{
+		{"larger group", func(p *inventory.Preferences) { p.GroupSize = 3 }, "fri", 3},
+		{"lower budget", func(p *inventory.Preferences) { p.BudgetTotalMinor = 499999 }, "", 0},
+		{"different service", func(p *inventory.Preferences) { p.ServiceID = "painting" }, "", 0},
+		{"different weekday", func(p *inventory.Preferences) { p.Windows[0].Weekdays = []int{6}; p.Windows[0].EarliestLocal = "16:00" }, "sat", 2},
+		{"later start", func(p *inventory.Preferences) { p.Windows[0].EarliestLocal = "19:31" }, "", 0},
+		{"still fits at local start", func(p *inventory.Preferences) { p.Windows[0].EarliestLocal = "19:30" }, "fri", 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.exec("INSERT INTO booking.services(studio_id,id) VALUES ($1,'painting')", f.actor.StudioID)
+			f.exec("UPDATE booking.sessions SET capacity=3 WHERE id=$1", f.fri)
+			f.cancel("1")
+			f.cancel("2")
+			p := preferences()
+			p.BudgetTotalMinor = 750000
+			req := f.wait("pair", p)
+			old := f.only("pair")
+			f.wait("next", preferences())
+			tc.change(&p)
+			update := map[string]any{"command_id": "change", "expected_version": req.Version, "preferences": p}
+			for range 2 {
+				f.call(f.actor, "PATCH", "/internal/wait-requests/"+req.RequestID, update, 200, nil)
+			}
+			if tc.wantSeats == 0 {
+				if got := f.offers("pair"); len(got) != 0 {
+					t.Fatalf("unexpected offers: %+v", got)
+				}
+			} else {
+				got := f.only("pair")
+				if got.SessionID != f.actor.StudioID+"-"+tc.wantSession || got.Seats != tc.wantSeats {
+					t.Fatalf("offer after PATCH: %+v", got)
+				}
+				if got.SessionID == old.SessionID && got.Seats == old.Seats {
+					if got != old || f.eventCount("OfferReady") != 1 {
+						t.Fatal("compatible PATCH changed the quote or deadline")
+					}
+					return
+				}
+			}
+			var failure struct{ Code string }
+			f.call(f.actor, "POST", "/guest/offers/"+old.OfferID+"/accept",
+				map[string]any{"command_id": "accept-old", "expected_version": old.Version}, 409, &failure)
+			if failure.Code != "stale_version" {
+				t.Fatalf("old quote returned %s", failure.Code)
+			}
+			if tc.wantSession != "fri" && f.only("next").SessionID != f.fri {
+				t.Fatal("Friday was not offered to the next guest")
+			}
+		})
+	}
+}
+
 func TestPostgresAlternativeAndIsolation(t *testing.T) {
 	f := newFixture(t)
 	f.wait("pair", preferences())
