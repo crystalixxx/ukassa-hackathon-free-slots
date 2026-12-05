@@ -1,0 +1,1 @@
+# ukassa-hackathon-free-slots
