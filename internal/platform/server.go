@@ -111,7 +111,7 @@ func Pending(w http.ResponseWriter, r *http.Request) {
 	Error(w, http.StatusNotImplemented, "not_implemented", "Этот обработчик предстоит реализовать.")
 }
 
-// Demo sessions represent one studio and one guest. Replace here when integrating identity.
+// Legacy local sessions select the original demo studio.
 var DemoActor = Actor{StudioID: "studio-clay", GuestID: "guest-pair"}
 
 func Authorized(token string, next http.HandlerFunc) http.HandlerFunc {

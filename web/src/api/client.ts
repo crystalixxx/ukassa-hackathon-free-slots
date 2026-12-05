@@ -1,12 +1,24 @@
 import createClient from 'openapi-fetch'
 import type { paths, components, operations } from './schema'
 
-function session(token: string) {
+// A studio administrator and each guest receive separate invitation links.
+// The fragment stays in the browser. Refreshes in this tab reuse its session.
+function session(role: 'studio' | 'guest') {
+  const key = 'freeslot.' + role
+  const url = new URL(window.location.href)
+  const fragment = new URLSearchParams(url.hash.slice(1))
+  const invitation = fragment.get(role + '_token')
+  if (invitation) {
+    sessionStorage.setItem(key, invitation)
+    fragment.delete(role + '_token')
+    url.hash = fragment.toString()
+    window.history.replaceState(window.history.state, '', url)
+  }
+  const token = sessionStorage.getItem(key) ?? 'local-' + role
   return createClient<paths>({ baseUrl: '/api', headers: { Authorization: 'Bearer ' + token } })
 }
-// Local development sessions. Real identity integration belongs at this boundary.
-export const guest = session('local-guest')
-export const studio = session('local-studio')
+export const guest = session('guest')
+export const studio = session('studio')
 export type Message = components['schemas']['Msg']
 export type Quote = components['schemas']['Quote']
 export type Booking = components['schemas']['BookingStatus']

@@ -21,25 +21,15 @@ type BookingTools interface {
 }
 
 type GuestContext struct {
-	Timezone string            `json:"timezone"`
-	Requests []WaitRequest     `json:"requests"`
-	Offers   []inventory.Quote `json:"offers"`
+	Services []inventory.Service `json:"services"`
+	Timezone string              `json:"timezone"`
+	Requests []WaitRequest       `json:"requests"`
+	Offers   []inventory.Quote   `json:"offers"`
 }
-type Window struct {
-	Weekdays      []int  `json:"weekdays"`
-	EarliestLocal string `json:"earliest_local"`
-}
-type Preferences struct {
-	ServiceID        string   `json:"service_id"`
-	GroupSize        int      `json:"group_size"`
-	BudgetTotalMinor int64    `json:"budget_total_minor"`
-	Windows          []Window `json:"windows"`
-}
-type WaitRequest struct {
-	RequestID   string      `json:"request_id"`
-	Version     int         `json:"version"`
-	Preferences Preferences `json:"preferences"`
-}
+type Window = inventory.Window
+type Preferences = inventory.Preferences
+type WaitRequest = inventory.WaitRequest
+
 type CreateWaitRequest struct {
 	CommandID   string      `json:"command_id"`
 	Preferences Preferences `json:"preferences"`
@@ -55,14 +45,7 @@ type SearchAlternatives struct {
 	Window    Window `json:"window"`
 	GroupSize int    `json:"group_size"`
 }
-type Option struct {
-	SessionID    string `json:"session_id"`
-	StartsAt     string `json:"starts_at"`
-	Seats        int    `json:"seats"`
-	TotalMinor   int64  `json:"total_minor"`
-	DepositMinor int64  `json:"deposit_minor"`
-	Currency     string `json:"currency"`
-}
+type Option = inventory.Option
 type SwitchOffer struct {
 	CommandID       string `json:"command_id"`
 	OfferID         string `json:"offer_id"`

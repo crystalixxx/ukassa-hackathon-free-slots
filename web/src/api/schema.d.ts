@@ -263,6 +263,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/studios/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Подключить точку и выдать доступ администратору
+         * @description Оператор задаёт название, часовой пояс, ссылку на платёжный профиль и уникальный токен администратора. Идентичный повтор возвращает текущий профиль.
+         */
+        put: operations["provision_studio"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/studio/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Прочитать настройки и готовность точки
+         * @description Студия определяется по сессии администратора.
+         */
+        get: operations["get_studio_onboarding"];
+        /**
+         * Загрузить исходный каталог, расписание и записи
+         * @description Первичная загрузка за одну транзакцию. Повтор того же каталога безопасен, в том числе после отмены записей. Суммы в копейках за человека.
+         */
+        put: operations["import_studio_onboarding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/studio/guest-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Выдать гостю доступ к чату студии
+         * @description Для готовой студии. Каждый вызов выдаёт отдельный приватный токен для указанного гостя.
+         */
+        post: operations["issue_guest_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guest/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Определить гостя и студию
+         * @description Booking проверяет гостевой токен. Agent использует этот маршрут перед доступом к истории.
+         */
+        get: operations["get_guest_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -390,6 +474,57 @@ export interface components {
             aggregate_id: string;
             version: number;
             payload: components["schemas"]["BookingStatus"];
+        };
+        StudioSetup: {
+            name: string;
+            timezone: string;
+            /** @description Серверная ссылка на настройки магазина Checkout. */
+            payment_profile_id: string;
+            /** @description 32 случайных байта в hex. Генерирует оператор для администратора этой точки. */
+            admin_token: string;
+        };
+        StudioProfile: {
+            studio_id: string;
+            name: string;
+            timezone: string;
+            payment_profile_id: string;
+            configured: boolean;
+        };
+        StudioService: {
+            service_id: string;
+            name: string;
+        };
+        InitialBooking: {
+            ref: string;
+            seats: number;
+        };
+        InitialSession: {
+            ref: string;
+            service_id: string;
+            /** Format: date-time */
+            starts_at: string;
+            capacity: number;
+            price_per_seat_minor: number;
+            deposit_per_seat_minor: number;
+            bookings: components["schemas"]["InitialBooking"][];
+        };
+        OnboardingCatalog: {
+            services: components["schemas"]["StudioService"][];
+            sessions: components["schemas"]["InitialSession"][];
+        };
+        GuestSessionActor: {
+            studio_id: string;
+            guest_id: string;
+            studio_name: string;
+            timezone: string;
+        };
+        IssueGuestSession: {
+            guest_id: string;
+        };
+        IssuedGuestSession: {
+            studio_id: string;
+            guest_id: string;
+            guest_token: string;
         };
     };
     responses: {
@@ -734,6 +869,12 @@ export interface operations {
                      *           "currency": "RUB",
                      *           "valid_until": "2026-12-11T14:05:00Z"
                      *         }
+                     *       ],
+                     *       "services": [
+                     *         {
+                     *           "service_id": "wheel",
+                     *           "name": "Гончарный круг"
+                     *         }
                      *       ]
                      *     }
                      */
@@ -741,10 +882,12 @@ export interface operations {
                         timezone: string;
                         requests: components["schemas"]["WaitRequest"][];
                         offers: components["schemas"]["Quote"][];
+                        services: components["schemas"]["StudioService"][];
                     };
                 };
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Конфликт версии или состояния */
             409: {
                 headers: {
@@ -754,7 +897,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     post_internal_wait_requests: {
@@ -843,7 +985,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     patch_internal_wait_requests_id: {
@@ -938,7 +1079,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     post_internal_tools_search_alternatives: {
@@ -1002,6 +1142,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Конфликт версии или состояния */
             409: {
                 headers: {
@@ -1011,7 +1152,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     post_internal_tools_switch_offer: {
@@ -1076,6 +1216,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Конфликт версии или состояния */
             409: {
                 headers: {
@@ -1085,7 +1226,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     post_guest_offers_id_decline: {
@@ -1140,7 +1280,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     post_guest_offers_id_accept: {
@@ -1195,7 +1334,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            501: components["responses"]["NotImplemented"];
         };
     };
     get_guest_bookings_id: {
@@ -1502,6 +1640,216 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             /** @description Конфликт версии или состояния */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    provision_studio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudioSetup"];
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioProfile"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description Конфликт с уже сохранённой конфигурацией. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_studio_onboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioProfile"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Сервис проверки сессий недоступен. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    import_studio_onboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "services": [
+                 *         {
+                 *           "service_id": "watercolor",
+                 *           "name": "Акварель"
+                 *         }
+                 *       ],
+                 *       "sessions": [
+                 *         {
+                 *           "ref": "fri-01",
+                 *           "service_id": "watercolor",
+                 *           "starts_at": "2026-12-11T19:30:00+05:00",
+                 *           "capacity": 2,
+                 *           "price_per_seat_minor": 180000,
+                 *           "deposit_per_seat_minor": 40000,
+                 *           "bookings": [
+                 *             {
+                 *               "ref": "original-1",
+                 *               "seats": 1
+                 *             },
+                 *             {
+                 *               "ref": "original-2",
+                 *               "seats": 1
+                 *             }
+                 *           ]
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["OnboardingCatalog"];
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioProfile"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Конфликт с уже сохранённой конфигурацией. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Сервис проверки сессий недоступен. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    issue_guest_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueGuestSession"];
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedGuestSession"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Сервис проверки сессий недоступен. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_guest_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestSessionActor"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Сервис проверки сессий недоступен. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

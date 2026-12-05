@@ -1,0 +1,12 @@
+{
+  "services": [{"service_id": "watercolor", "name": "Акварель"}],
+  "sessions": [{
+    "ref": "fri-01",
+    "service_id": "watercolor",
+    "starts_at": "2026-12-11T19:30:00+05:00",
+    "capacity": 2,
+    "price_per_seat_minor": 180000,
+    "deposit_per_seat_minor": 40000,
+    "bookings": [{"ref": "original-1", "seats": 1}, {"ref": "original-2", "seats": 1}]
+  }]
+}

@@ -19,7 +19,7 @@ type chat struct {
 	tools  BookingTools
 }
 
-func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools) {
+func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools, guests platform.SessionLookup) {
 	// Compile the checked-in event schema once at service startup.
 	doc, err := js.UnmarshalJSON(strings.NewReader(api.OpenAPI))
 	if err != nil {
@@ -36,13 +36,12 @@ func Register(mux *http.ServeMux, db *sql.DB, tools BookingTools) {
 		panic(err)
 	}
 	h := chat{db: db, events: schema, tools: tools}
-	mux.HandleFunc("GET /guest/messages", platform.Authorized(platform.GuestToken, h.history))
-	mux.HandleFunc("POST /guest/messages", platform.Authorized(platform.GuestToken, h.send))
+	mux.HandleFunc("GET /guest/messages", platform.WithSession(platform.GuestRole, guests, h.history))
+	mux.HandleFunc("POST /guest/messages", platform.WithSession(platform.GuestRole, guests, h.send))
 	mux.HandleFunc("POST /internal/events", platform.Authorized(platform.ServiceToken(), h.receive))
 }
 
-func (h chat) history(w http.ResponseWriter, r *http.Request) {
-	a := platform.DemoActor
+func (h chat) history(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 	after := r.URL.Query().Get("after")
 	var seq int64
 	if after != "" {
@@ -124,7 +123,7 @@ func complete(w http.ResponseWriter, tx *sql.Tx, err error, result any) {
 	}
 	platform.JSON(w, 200, result)
 }
-func (h chat) send(w http.ResponseWriter, r *http.Request) {
+func (h chat) send(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	var body struct {
 		ID   string  `json:"message_id"`
 		Text *string `json:"text"`
@@ -136,7 +135,6 @@ func (h chat) send(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "validation_failed", "Нужны message_id и text.")
 		return
 	}
-	actor := platform.DemoActor
 	var replies []Msg
 	if strings.TrimSpace(*body.Text) == "/offers" {
 		// A read-only tool may be retried. Never hold a DB transaction during HTTP.

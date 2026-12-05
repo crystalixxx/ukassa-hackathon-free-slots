@@ -33,15 +33,16 @@ func (c Checkout) Results(ctx context.Context, studio string) (Results, error) {
 	return r, err
 }
 func (c Checkout) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /guest/bookings/{id}", platform.Authorized(platform.GuestToken, c.status))
-	mux.HandleFunc("POST /guest/offers/{id}/accept", platform.Authorized(platform.GuestToken, c.accept))
+	guests := platform.DatabaseSessions(c.db, platform.GuestRole)
+	mux.HandleFunc("GET /guest/bookings/{id}", platform.WithSession(platform.GuestRole, guests, c.status))
+	mux.HandleFunc("POST /guest/offers/{id}/accept", platform.WithSession(platform.GuestRole, guests, c.accept))
 	for _, route := range []string{"POST /internal/tools/issue_deposit_invoice", "POST /internal/tools/check_deposit_invoice"} {
 		mux.HandleFunc(route, platform.Authorized(platform.ServiceToken(), platform.Pending))
 	}
 }
-func (c Checkout) status(w http.ResponseWriter, r *http.Request) {
+func (c Checkout) status(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 	var b BookingStatus
-	err := c.db.QueryRowContext(r.Context(), "SELECT id,offer_id,status FROM booking.orders WHERE id=$1 AND studio_id=$2 AND guest_id=$3", r.PathValue("id"), platform.DemoActor.StudioID, platform.DemoActor.GuestID).Scan(&b.BookingID, &b.OfferID, &b.Status)
+	err := c.db.QueryRowContext(r.Context(), "SELECT id,offer_id,status FROM booking.orders WHERE id=$1 AND studio_id=$2 AND guest_id=$3", r.PathValue("id"), a.StudioID, a.GuestID).Scan(&b.BookingID, &b.OfferID, &b.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		platform.Error(w, 404, "not_found", "Бронь не найдена.")
 		return

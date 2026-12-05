@@ -47,7 +47,7 @@ func TestOffersTurnUsesInjectedBooking(t *testing.T) {
 	mock.ExpectCommit()
 	tools := &guestTools{}
 	mux := http.NewServeMux()
-	Register(mux, db, tools)
+	Register(mux, db, tools, func(context.Context, string) (platform.Actor, error) { return platform.Actor{}, platform.ErrForbidden })
 	req := httptest.NewRequest("POST", "/guest/messages", strings.NewReader(`{"message_id":"m1","text":"/offers"}`))
 	req.Header.Set("Authorization", "Bearer "+platform.GuestToken)
 	w := httptest.NewRecorder()
@@ -91,22 +91,22 @@ func TestBookingHTTPTools(t *testing.T) {
 			return e
 		}},
 		{"POST", "/internal/wait-requests", `{"command_id":"key","preferences":{"service_id":"s","group_size":2,"budget_total_minor":10,"windows":[]}}`, `{"request_id":"r"}`, func() error {
-			_, e := c.CreateWaitRequest(ctx, actor, CreateWaitRequest{"key", Preferences{"s", 2, 10, []Window{}}})
+			_, e := c.CreateWaitRequest(ctx, actor, CreateWaitRequest{"key", Preferences{ServiceID: "s", GroupSize: 2, BudgetTotalMinor: 10, Windows: []Window{}}})
 			return e
 		}},
 		{"PATCH", "/internal/wait-requests/r%2Fx", `{"command_id":"key","expected_version":2,"preferences":{"service_id":"s","group_size":2,"budget_total_minor":10,"windows":[]},"decline_offer_id":"old"}`, `{"version":3}`, func() error {
-			_, e := c.UpdateWaitRequest(ctx, actor, "r/x", UpdateWaitRequest{"key", 2, Preferences{"s", 2, 10, []Window{}}, "old"})
+			_, e := c.UpdateWaitRequest(ctx, actor, "r/x", UpdateWaitRequest{"key", 2, Preferences{ServiceID: "s", GroupSize: 2, BudgetTotalMinor: 10, Windows: []Window{}}, "old"})
 			return e
 		}},
 		{"POST", "/internal/tools/search_alternatives", `{"offer_id":"o","window":{"weekdays":[6],"earliest_local":"16:00"},"group_size":2}`, `{"options":[{"session_id":"sat"}]}`, func() error {
-			out, e := c.SearchAlternatives(ctx, actor, SearchAlternatives{"o", Window{[]int{6}, "16:00"}, 2})
+			out, e := c.SearchAlternatives(ctx, actor, SearchAlternatives{"o", Window{Weekdays: []int{6}, EarliestLocal: "16:00"}, 2})
 			if len(out) != 1 || out[0].SessionID != "sat" {
 				t.Fatal(out)
 			}
 			return e
 		}},
 		{"POST", "/internal/tools/switch_offer", `{"command_id":"k","offer_id":"o","expected_version":1,"chosen_option":{"session_id":"sat","starts_at":"2026-12-12T14:00:00Z","seats":2,"total_minor":540000,"deposit_minor":100000,"currency":"RUB"}}`, `{"offer_id":"new"}`, func() error {
-			_, e := c.SwitchOffer(ctx, actor, SwitchOffer{"k", "o", 1, Option{"sat", "2026-12-12T14:00:00Z", 2, 540000, 100000, "RUB"}})
+			_, e := c.SwitchOffer(ctx, actor, SwitchOffer{"k", "o", 1, Option{SessionID: "sat", StartsAt: "2026-12-12T14:00:00Z", Seats: 2, TotalMinor: 540000, DepositMinor: 100000, Currency: "RUB"}})
 			return e
 		}},
 		{"POST", "/internal/tools/issue_deposit_invoice", `{"booking_id":"b","command_id":"k"}`, `{"state":"PENDING"}`, func() error { _, e := c.IssueDepositInvoice(ctx, actor, "b", "k"); return e }},

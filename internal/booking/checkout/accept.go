@@ -15,7 +15,7 @@ import (
 	"freeslot.local/app/internal/platform"
 )
 
-func (c Checkout) accept(w http.ResponseWriter, r *http.Request) {
+func (c Checkout) accept(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 	var input AcceptRequest
 	if !platform.Read(w, r, &input) {
 		return
@@ -24,12 +24,10 @@ func (c Checkout) accept(w http.ResponseWriter, r *http.Request) {
 		platform.Error(w, 400, "validation_failed", "Нужны command_id и положительная expected_version.")
 		return
 	}
-	b, err := c.acceptOffer(r.Context(), platform.DemoActor, r.PathValue("id"), input)
+	b, err := c.acceptOffer(r.Context(), a, r.PathValue("id"), input)
 	switch {
 	case err == nil:
 		platform.JSON(w, 200, b)
-	case errors.Is(err, inventory.ErrHoldsPending):
-		platform.Pending(w, r)
 	case errors.Is(err, inventory.ErrCommandConflict):
 		platform.Error(w, 409, "command_conflict", "Ключ уже использован для другой команды.")
 	case errors.Is(err, inventory.ErrOfferNotFound):

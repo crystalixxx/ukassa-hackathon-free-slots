@@ -33,7 +33,6 @@ func TestAcceptUsesInventoryTransaction(t *testing.T) {
 	}{
 		{"accepted", nil, false, 200},
 		{"unavailable", inventory.ErrPlacesUnavailable, false, 409},
-		{"pending", inventory.ErrHoldsPending, false, 501},
 		{"outbox failure", nil, true, 500},
 	} {
 		t.Run(test.name, func(t *testing.T) {
