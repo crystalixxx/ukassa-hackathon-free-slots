@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { guest, checked, problem, date, type Message } from '../../api/client'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { guest, checked, problem, date, money, type Message } from '../../api/client'
 import type { components } from '../../api/schema'
 import { CheckoutCard } from '../checkout/CheckoutCard'
 import { GuestWaitlist } from './GuestWaitlist'
+import { Logo } from '../studio/components/Logo'
+import { Icon } from '../studio/components/Icon'
 
 const notifications: Partial<Record<Message['kind'], string>> = {
   offer: 'Освободились места',
@@ -14,11 +16,6 @@ function historyKey(message: Message) {
   if (message.offer) return 'offer:' + message.offer.offer_id + ':' + message.offer.version
   if (message.booking_id && message.kind === 'confirmation') return 'confirmation:' + message.booking_id
   return 'message:' + message.message_id
-}
-
-function isBookingEvent(message: Message) {
-  return message.kind === 'invoice' || message.kind === 'confirmation' ||
-    (message.kind === 'text' && message.text === 'Места зарезервированы.')
 }
 
 export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: string; studioName?: string }) {
@@ -34,35 +31,14 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
   const [readError, setReadError] = useState('')
   const [sendError, setSendError] = useState('')
   const composer = useRef<HTMLTextAreaElement>(null)
-  const bookingCards = new Map<string, string>()
-  const confirmations = new Map<string, string>()
-  for (const message of messages) {
-    if (!message.booking_id || !isBookingEvent(message)) continue
-    if (message.kind === 'confirmation') {
-      if (!confirmations.has(message.booking_id)) confirmations.set(message.booking_id, message.message_id)
-    } else {
-      bookingCards.set(message.booking_id, message.message_id)
-    }
-  }
-  for (const message of messages) {
-    const id = message.offer && statuses.get(message.offer.offer_id)?.booking_id
-    if (id) bookingCards.set(id, message.message_id)
-  }
+  const [notice, setNotice] = useState<Message>()
+
   useLayoutEffect(() => {
     const field = composer.current
     if (!field) return
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + (field.offsetHeight - field.clientHeight) + 'px'
   }, [draft, chatAvailable])
-
-  const [notice, setNotice] = useState<Message>()
-  const history = useRef<HTMLDivElement>(null)
-  const lastMessage = messages.at(-1)?.message_id
-
-  useEffect(() => {
-    const panel = history.current
-    if (panel) panel.scrollTop = panel.scrollHeight
-  }, [lastMessage])
 
   useEffect(() => {
     if (!notice) return
@@ -71,6 +47,38 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
   }, [notice])
 
   const retry = useRef<{ id: string; text: string } | null>(null)
+  const history = useRef<HTMLDivElement>(null)
+  const historyContent = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+  const [away, setAway] = useState(false)
+  const [accepted, setAccepted] = useState<Record<string, string>>({})
+  const [serviceNames, setServiceNames] = useState<Record<string, string>>({})
+
+  function scrollBottom() {
+    pinned.current = true
+    if (history.current) history.current.scrollTop = history.current.scrollHeight
+    setAway(false)
+  }
+
+  // Follow incoming messages immediately after React commits them, before paint.
+  // ResizeObserver also handles asynchronous checkout updates and composer resizing.
+  useLayoutEffect(() => {
+    const el = history.current
+    if (pinned.current && el) el.scrollTop = el.scrollHeight
+  }, [messages, loading, chatAvailable, readError, sendError, queue, accepted])
+
+  useLayoutEffect(() => {
+    const el = history.current
+    const content = historyContent.current
+    if (!el || !content) return
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(content)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   useEffect(() => {
     const controller = new AbortController()
     let after = ''
@@ -132,6 +140,15 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
         const data = checked(await guest.GET('/guest/wait-requests', { signal: controller.signal }))
         if (controller.signal.aborted) return
         setQueue(data)
+        setServiceNames(previous => {
+          const next = { ...previous }
+          for (const offer of data.offer_states) {
+            const request = data.requests.find(r => r.request_id === offer.request_id)
+            const service = data.services.find(s => s.service_id === request?.preferences.service_id)
+            if (service) next[offer.offer_id] = service.name
+          }
+          return next
+        })
         setQueueError('')
       } catch (e) {
         if (!controller.signal.aborted) setQueueError(problem(e))
@@ -153,6 +170,7 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
       checked(await guest.POST('/guest/messages', { body: { message_id: retry.current.id, text } }))
       retry.current = null
       setDraft('')
+      scrollBottom()
     } catch (e) {
       setSendError(problem(e))
     } finally {
@@ -160,96 +178,147 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
     }
   }
 
-  return (
-    <section className="fs-page chat">
-      <div className="fs-page-heading">
-        <h1>Чат гостя</h1>
-        {studioName && <p>{studioName}</p>}
-      </div>
-      <div className="fs-panel">
-        <div ref={history} className="messages" role="log" aria-label="История переписки">
-          {loading && <p>Загружаем историю…</p>}
-          {!loading && !readError && !messages.length && chatAvailable && (
-            <div className="empty">
-              <h3>Когда вам удобно?</h3>
-              <p>
-                Напишите, на какое занятие хотите прийти, сколько будет гостей и какой у вас бюджет.
-              </p>
-            </div>
-          )}
-          {messages.map((m) => {
-            const lifecycle = isBookingEvent(m)
-            const confirmed = m.kind === 'confirmation'
-            if (m.booking_id && lifecycle &&
-                (confirmed ? confirmations : bookingCards).get(m.booking_id) !== m.message_id) return null
-            const cardBookingId = m.booking_id ?? (m.offer && statuses.get(m.offer.offer_id)?.booking_id)
-            return (
-            <article
-              key={m.message_id}
-              id={'chat-message-' + m.message_id}
-              tabIndex={-1}
-              className={'bubble' + (m.role === 'guest' ? ' outgoing' : confirmed ? ' booking-confirmation' : '')}
-            >
-              <small>{m.role === 'guest' ? 'Вы' : 'Студия'}</small>
-              {confirmed ? <strong>Бронь подтверждена</strong> : !(m.booking_id && lifecycle) && <p>{m.text}</p>}
-              {m.offer && statuses.get(m.offer.offer_id)?.status === 'open' && <small>Ответьте до {date(m.offer.valid_until, timezone)} ({timezone})</small>}
-              {(m.offer || (m.booking_id && bookingCards.get(m.booking_id) === m.message_id)) && (
-                <CheckoutCard offer={m.offer} bookingId={m.booking_id}
-                  timezone={timezone} confirmationInChat={!!cardBookingId && confirmations.has(cardBookingId)}
-                  state={m.offer ? statuses.get(m.offer.offer_id) : undefined}
-                  waiting={m.offer ? queue?.requests.some(r => r.request_id === statuses.get(m.offer!.offer_id)?.request_id) : false} />
-              )}
-            </article>
-            )
-          })}
+  // Keep the entire conversation, but render one live checkout per offer/booking.
+  // The key stays tied to the offer when a booking is accepted and events arrive.
+  const bookingByOffer = new Map(Object.entries(accepted))
+  for (const state of queue?.offer_states ?? []) {
+    if (state.booking_id) bookingByOffer.set(state.offer_id, state.booking_id)
+  }
+  for (const m of messages) {
+    if (m.offer && m.booking_id) bookingByOffer.set(m.offer.offer_id, m.booking_id)
+  }
+  const offerByBooking = new Map(Array.from(bookingByOffer, ([offer, booking]) => [booking, offer]))
+  type Card = { last: number; offer?: Message['offer']; bookingId?: string }
+  const cards = new Map<string, Card>()
+  function cardKey(m: Message) {
+    const bookingId = m.booking_id ?? m.invoice?.booking_id
+    const offerId = m.offer?.offer_id ?? (bookingId ? offerByBooking.get(bookingId) : undefined)
+    return offerId ? 'offer:' + offerId : bookingId ? 'booking:' + bookingId : undefined
+  }
+  messages.forEach((m, index) => {
+    const key = cardKey(m)
+    if (!key) return
+    const previous = cards.get(key)
+    const offer = m.offer ?? previous?.offer
+    cards.set(key, {
+      last: index, offer,
+      bookingId: m.booking_id ?? m.invoice?.booking_id ?? (offer ? bookingByOffer.get(offer.offer_id) : undefined) ?? previous?.bookingId,
+    })
+  })
+
+  const confirmations = new Set(messages.filter(m => m.kind === 'confirmation' && m.booking_id).map(m => m.booking_id))
+  const items: ReactNode[] = []
+  messages.forEach((m, index) => {
+    const key = cardKey(m)
+    const card = key ? cards.get(key) : undefined
+    const event = m.kind === 'invoice' || m.kind === 'confirmation' ||
+      (m.role !== 'guest' && !!m.booking_id && m.text === 'Места зарезервированы.')
+    const state = m.offer ? statuses.get(m.offer.offer_id) : undefined
+    items.push(event ? (
+      <article key={m.message_id} id={'chat-message-' + m.message_id} tabIndex={-1} className="guest-event">
+        <span className={'guest-event-icon' + (m.kind === 'invoice' ? ' invoice' : '')}>
+          <Icon name={m.kind === 'invoice' ? 'bookings' : 'check'} size={17} />
+        </span>
+        <div><strong>{m.text}</strong>
+          {m.kind === 'invoice' && m.invoice && <p>Предоплата — {money(m.invoice.amount_minor)}</p>}
         </div>
-        {notice && (
-          <aside className="chat-notice" aria-label="Уведомление чата">
+      </article>
+    ) : (
+      <article key={m.message_id} id={'chat-message-' + m.message_id} tabIndex={-1} className={'guest-message' + (m.role === 'guest' ? ' outgoing' : '')}>
+        {m.role !== 'guest' && <span className="guest-message-logo"><Logo size={24} /></span>}
+        <div className="guest-message-content">
+          <small>{m.role === 'guest' ? 'Вы' : 'Студия'}</small>
+          <div className="guest-bubble"><p>{m.text}</p>
+            {m.offer && state?.status === 'open' && !card?.bookingId && <small className="guest-deadline">Ответьте до {date(m.offer.valid_until, timezone)} ({timezone === 'Europe/Moscow' ? 'МСК' : timezone})</small>}
+          </div>
+        </div>
+      </article>
+    ))
+    if (key && card?.last === index) {
+      const offer = card.offer
+      const offerState = offer ? statuses.get(offer.offer_id) : undefined
+      items.push(<CheckoutCard key={key} offer={offer} bookingId={card.bookingId}
+        timezone={timezone} state={offerState}
+        confirmationInChat={!!card.bookingId && confirmations.has(card.bookingId)}
+        serviceName={offer ? serviceNames[offer.offer_id] : undefined}
+        waiting={offer ? queue?.requests.some(r => r.request_id === offerState?.request_id) : false}
+        onAccepted={(offerId, bookingId) => {
+          scrollBottom()
+          setAccepted(previous => ({ ...previous, [offerId]: bookingId }))
+          setRefreshKey(k => k + 1)
+        }} />)
+    }
+  })
+
+  return (
+    <section className="fs-page guest-chat-page">
+      <h1 className="guest-studio-title">{studioName || 'Студия'}</h1>
+      <div className="guest-layout">
+        <aside className="fs-panel guest-requests-panel">
+          <header className="guest-panel-heading"><h2>Мои заявки</h2><span>{queue?.requests.length ?? '—'}</span></header>
+          {queue ? <GuestWaitlist queue={queue} chatAvailable={chatAvailable} refresh={() => setRefreshKey(k => k + 1)} />
+            : <p className="guest-aside-empty">{queueError || 'Загружаем заявки…'}</p>}
+          {queue && queueError && <p className="error" role="alert">{queueError}</p>}
+        </aside>
+        <div className="fs-panel guest-chat-panel">
+          <header className="guest-panel-heading">
+            <span className="guest-chat-avatar"><Logo size={26} /></span>
+            <h2>Чат со студией</h2>
+            <span className={'guest-chat-status' + (chatAvailable && !readError ? ' online' : '')}>
+              <i />{readError ? 'Нет связи' : chatAvailable === true ? 'Чат доступен' : chatAvailable === false ? 'Чат недоступен' : 'Подключение…'}
+            </span>
+          </header>
+          <div className="guest-history-wrap">
+            <div className="guest-history" ref={history} role="log" tabIndex={0} aria-label="История переписки"
+              onScroll={e => {
+                const el = e.currentTarget
+                pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+                setAway(!pinned.current)
+              }}>
+              <div className="guest-history-content" ref={historyContent}>
+                {loading && <p className="guest-aside-empty">Загружаем историю…</p>}
+                {!loading && !readError && !messages.length && chatAvailable && (
+                  <div className="guest-empty-chat"><h3>Когда вам удобно?</h3><p>Напишите, на какое занятие хотите прийти, сколько будет гостей и какой у вас бюджет.</p></div>
+                )}
+                {items}
+              </div>
+            </div>
+            {away && <button className="guest-scroll-bottom" type="button" aria-label="К последним сообщениям" onClick={scrollBottom}><Icon name="chevronDown" size={20} /></button>}
+          </div>
+          {notice && <aside className="chat-notice" aria-label="Уведомление чата">
             <div role="status">{notifications[notice.kind]}</div>
             <button type="button" onClick={() => {
-              const target = document.getElementById('chat-message-' + ((notice.kind !== 'confirmation' && notice.booking_id && bookingCards.get(notice.booking_id)) || notice.message_id))
-              target?.focus({ preventScroll: true })
-              target?.scrollIntoView({ block: 'nearest' })
+              const key = cardKey(notice)
+              const card = key ? cards.get(key) : undefined
+              const targetId = notice.kind !== 'confirmation' && card ? messages[card.last].message_id : notice.message_id
+              const target = document.getElementById('chat-message-' + targetId)
+              const el = history.current
+              if (target && el) {
+                target.focus({ preventScroll: true })
+                el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top
+                pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+                setAway(!pinned.current)
+              }
               setNotice(undefined)
             }}>Показать в чате</button>
-            <button type="button" className="decline" aria-label="Закрыть уведомление"
-              onClick={() => setNotice(undefined)}>×</button>
-          </aside>
-        )}
-        {readError && (
-          <p className="error" role="alert">
-            {readError}
-          </p>
-        )}
-        {queueError && <p className="error" role="alert">{queueError}</p>}
-        {chatAvailable === false && <p className="compose">Чат с ИИ сейчас недоступен. Заявки и бронирование работают через форму и карточки предложений.</p>}
-        {queue && <GuestWaitlist queue={queue} chatAvailable={chatAvailable} refresh={() => setRefreshKey(k => k + 1)} />}
-        {chatAvailable === true && <form className="compose" onSubmit={send}>
-          <label htmlFor="draft">Ваше сообщение</label>
-          <textarea
-            id="draft"
-            ref={composer}
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-              event.preventDefault()
-              event.currentTarget.form?.requestSubmit()
-            }}
-            rows={2}
-            placeholder="Например, вдвоём в пятницу после семи…"
-            value={draft}
-            disabled={sending}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          {sendError && (
-            <p className="error" role="alert">
-              {sendError}
-            </p>
-          )}
-          <button disabled={!draft.trim() || sending}>
-            {sending ? 'Отправляем…' : 'Отправить'}
-          </button>
-        </form>}
+            <button type="button" className="decline" aria-label="Закрыть уведомление" onClick={() => setNotice(undefined)}>×</button>
+          </aside>}
+          {readError && <p className="error" role="alert">{readError}</p>}
+          {chatAvailable === false && <p className="guest-chat-unavailable">Чат сейчас недоступен. Оставить заявку можно через форму заявок, а забронировать место — через карточку предложения.</p>}
+          {chatAvailable === true && <form className="guest-compose" onSubmit={send}>
+            <div className="guest-compose-input">
+              <textarea ref={composer} id="draft" aria-label="Ваше сообщение" rows={2} placeholder="Напишите сообщение…" value={draft} disabled={sending}
+                onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }} />
+              <button type="submit" disabled={!draft.trim() || sending} aria-label={sending ? 'Отправляем…' : 'Отправить'} title="Отправить">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M22 2 7 17M22 2l-5 20-5-10L2 7l20-5Z" /></svg>
+              </button>
+            </div>
+            {sendError && <p className="error" role="alert">{sendError}</p>}
+          </form>}
+        </div>
       </div>
+      <footer className="guest-footer">Работает на <Logo size={18} /><strong>FreeSlot</strong></footer>
     </section>
   )
 }
