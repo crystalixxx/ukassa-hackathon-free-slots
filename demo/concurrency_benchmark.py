@@ -42,28 +42,33 @@ def main():
             call("/studio/sessions/"+s["session_id"]+"/quota",method="POST",token=admin,body={"action":"publish","seats":2,"command_id":f"publish-{i}"})
             offers=[(token,q) for token in tokens for q in call("/guest/offers",token=token)["offers"]]
             row["offers"]=len(offers)
-            assert len(offers)>=2, "No independent competing offers; race not exercised"
-            barrier=Barrier(len(offers))
-            def accept(pair):
-                token,q=pair
+            assert len(offers)==1, "Expected queue to allocate exactly one offer"
+            token,q=offers[0]
+            barrier=Barrier(2)
+            def attempt(kind):
                 barrier.wait(timeout=10)
                 try:
-                    b=call("/guest/offers/"+q["offer_id"]+"/accept",method="POST",token=token,
-                           body={"command_id":str(uuid4()),"expected_version":q["version"]})
-                    return {"status":b["status"],"booking_id":b["booking_id"]}
+                    if kind=="guest":
+                        result=call("/guest/offers/"+q["offer_id"]+"/accept",method="POST",token=token,
+                                    body={"command_id":str(uuid4()),"expected_version":q["version"]})
+                        return {"kind":kind,"status":result["status"]}
+                    call("/studio/sessions/"+s["session_id"]+"/quota",method="POST",token=admin,
+                         body={"action":"book","seats":2,"command_id":str(uuid4()),"guest_name":"Manual guest"})
+                    return {"kind":kind,"status":"manual_success"}
                 except RuntimeError as e:
-                    return {"status":"rejected","detail":str(e)}
+                    return {"kind":kind,"status":"rejected","detail":str(e)}
             began=time.monotonic()
-            with ThreadPoolExecutor(len(offers)) as pool:
-                results=list(pool.map(accept,offers))
+            with ThreadPoolExecutor(2) as pool:
+                results=list(pool.map(attempt,["guest","manual"]))
             row["seconds"]=time.monotonic()-began
             row["results"]=results
-            winners=[r for r in results if r["status"]=="CONFIRMED"]
+            winners=[r for r in results if r["status"] in ("CONFIRMED","manual_success")]
             row["confirmed"]=len(winners)
-            s=schedule(i)
-            row["reserved_seats"]=sum(r["seats"] for r in s["reservations"])
-            assert len(winners)==1 and len(s["reservations"])==1 and row["reserved_seats"]==2 and s["free_seats"]==0, "Incorrect occupancy or winner count"
-            assert all(r["status"]=="CONFIRMED" or (r["status"]=="rejected" and (": 409," in r["detail"] or ": 404," in r["detail"])) for r in results), "Unexpected response"
+            current=schedule(i)
+            row["reserved_seats"]=sum(r["seats"] for r in current["reservations"])
+            row["manual_seats"]=sum(b["seats"] for b in current["bookings"])
+            assert len(winners)==1 and row["reserved_seats"]+row["manual_seats"]==2 and current["free_seats"]==0, "Incorrect occupancy or winner count"
+            assert all(r["status"] in ("CONFIRMED","manual_success") or (r["status"]=="rejected" and (": 409," in r["detail"] or ": 404," in r["detail"])) for r in results), "Unexpected response"
             row["passed"]=True
         except Exception as e:
             row["error"]=str(e)
