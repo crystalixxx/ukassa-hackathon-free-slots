@@ -61,7 +61,41 @@ func (m Model) decide(ctx context.Context, input any, history []modelMessage, te
 		return out, fmt.Errorf("model returned no choices")
 	}
 	err = json.Unmarshal([]byte(response.Choices[0].Message.Content), &out)
+	if err == nil {
+		out.applyExplicitPreferences(text)
+	}
 	return out, err
+}
+
+// The model can omit a second answer when the guest answers several questions
+// at once. Preserve unambiguous unrestricted calendar windows as one unit.
+func (d *decision) applyExplicitPreferences(text string) {
+	if d.Action != "draft" {
+		return
+	}
+	normalized := strings.Join(strings.Fields(strings.ToLower(text)), " ")
+	if strings.Contains(normalized, "кроме") || strings.Contains(normalized, "только") || strings.Contains(normalized, "но ") || strings.Contains(normalized, "если") || strings.Contains(normalized, "не ") {
+		return
+	}
+	clauses := strings.FieldsFunc(normalized, func(r rune) bool { return strings.ContainsRune(",;.!?\n", r) })
+	if len(clauses) == 0 {
+		return
+	}
+	last := strings.TrimSpace(clauses[len(clauses)-1])
+	// Only a standalone, unconditional final clause can fill in omitted days.
+	if !validWindows(d.Patch.Windows) {
+		switch last {
+		case "любой день в любое время", "в любой день в любое время", "любой день и любое время", "в любой день и в любое время", "в любой день и время", "любой день и время", "любой день недели в любое время":
+			d.Patch.Windows = windowList{{Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, EarliestLocal: "00:00"}}
+		}
+	}
+	for _, phrase := range []string{"любые бабки", "бюджет без ограничений", "без ограничения по цене", "любая цена"} {
+		if last == phrase || (len(clauses) == 1 && strings.HasSuffix(last, " "+phrase) && !strings.Contains(last, " до ")) {
+			d.Patch.BudgetScope = "unlimited"
+			d.Patch.BudgetMinor = 0
+			break
+		}
+	}
 }
 
 const instructions = `Ты помощник записи студии. Верни один JSON-объект.
@@ -78,9 +112,12 @@ budget_minor (копейки) и budget_scope (total или per_person).
 patch.windows всегда массив окон, поле window для search — одно окно.
 Пример: {"action":"draft","patch":{"service_id":"id-из-каталога","group_size":2,"windows":[{"weekdays":[1,2,3,4,5],"earliest_local":"19:00"}],"budget_minor":600000}}.
 Если state.awaiting = "budget_scope" и гость уточнил «за двоих», верни {"action":"draft","patch":{"budget_scope":"total"}}.
-Если указали только день без ограничения времени, используй 00:00.
+Если указали только день без ограничения времени, используй 00:00. «В любой день в любое время» — windows=[{"weekdays":[1,2,3,4,5,6,7],"earliest_local":"00:00"}]. Извлекай все условия из реплики, в том числе если гость ответил сразу на несколько вопросов.
 Просьба проверить другой день для текущего оффера = search с window и явным лимитом за всю группу, если он указан.
 Постоянное изменение пожеланий = draft. При switch передай номер показанного варианта, начиная с 1.
+Если thread.service_id пустой, гость начинает новую заявку свободным сообщением. Узнавай занятие из каталога по смыслу, в том числе по разговорному названию. Если гость только описал время, компанию или бюджет, либо занятие неизвестно или неоднозначно, верни draft со всеми явно названными условиями и опусти service_id. При вопросе о доступных занятиях перечисли их через reply. Не выбирай услугу по умолчанию.
+Каждая thread посвящена одному занятию. Если гость хочет другое занятие из каталога, верни draft с его service_id. Поле relation="add" только при явном «ещё», «тоже» или выборе оставить обе заявки, "replace" только при явном «вместо» или «замени», иначе опусти relation. В patch передавай исключительно явно высказанные условия новой заявки: не переноси бюджет, количество и дни из предыдущей. Если есть state.pending_service и гость отвечает на вопрос о выборе, используй сохранённый patch.
+«Любая цена», «любые бабки», «без лимита» означают patch.budget_scope="unlimited" без числовой суммы. «Только бесплатно» означает budget_scope="free". Для search при явном снятии лимита верни patch.budget_scope="unlimited". Не выводи произвольный числовой потолок.
 Гость может начать новую заявку после предыдущей брони. В новом черновике уточни недостающие условия.
 Просьба изменить уже оформленную бронь не является согласием создать новую заявку.
 Не обещай свободные места, запись в очередь, бронь или успешную оплату. Скажи, если действие недоступно.

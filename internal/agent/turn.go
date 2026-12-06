@@ -37,6 +37,8 @@ func (list *windowList) UnmarshalJSON(raw []byte) error {
 }
 
 type turnState struct {
+	Pending        *draft           `json:"pending_service,omitempty"`
+	PendingMessage string           `json:"pending_message,omitempty"`
 	Draft          draft            `json:"draft"`
 	RequestID      string           `json:"request_id,omitempty"`
 	RequestVersion int              `json:"request_version,omitempty"`
@@ -55,7 +57,7 @@ func (s turnState) editableDraft(requests []WaitRequest) turnState {
 		if req.RequestID == s.RequestID || (s.RequestID == "" && len(requests) == 1) {
 			p := req.Preferences
 			return turnState{RequestID: req.RequestID, RequestVersion: req.Version, Offer: s.Offer, Options: s.Options, Draft: draft{
-				ServiceID: p.ServiceID, GroupSize: p.GroupSize, BudgetMinor: p.BudgetTotalMinor, BudgetScope: "total", Windows: p.Windows,
+				ServiceID: p.ServiceID, GroupSize: p.GroupSize, BudgetMinor: p.BudgetTotalMinor, BudgetScope: budgetScope(p), Windows: p.Windows,
 			}}
 		}
 	}
@@ -65,7 +67,18 @@ func (s turnState) editableDraft(requests []WaitRequest) turnState {
 	return turnState{}
 }
 
+func budgetScope(p Preferences) string {
+	if p.BudgetUnlimited {
+		return "unlimited"
+	}
+	if p.BudgetTotalMinor == 0 {
+		return "free"
+	}
+	return "total"
+}
+
 type decision struct {
+	Relation         string `json:"relation,omitempty"`
 	Action           string `json:"action"`
 	Reply            string `json:"reply"`
 	Patch            draft  `json:"patch"`
@@ -103,7 +116,7 @@ func draftQuestion(d draft) (string, string) {
 		return "group_size", "Сколько будет гостей?"
 	case len(d.Windows) == 0:
 		return "windows", "Какие дни и время вам подходят?"
-	case d.BudgetMinor == 0:
+	case d.BudgetMinor == 0 && d.BudgetScope != "unlimited" && d.BudgetScope != "free":
 		return "budget_minor", "На какой бюджет рассчитываете?"
 	case d.BudgetScope == "":
 		return "budget_scope", "Это бюджет за всю компанию или на одного человека?"
@@ -122,7 +135,7 @@ func activeQuote(offers []inventory.Quote, id string) *inventory.Quote {
 }
 
 func (h chat) execute(ctx context.Context, a platform.Actor, id string, result decision, guest GuestContext,
-	state *turnState, bookingID string) (Msg, error) {
+	state *turnState, bookingID, threadID string) (Msg, error) {
 	reply := Msg{MessageID: "agent:" + id, Kind: "text", Role: "agent"}
 	switch result.Action {
 	case "draft":
@@ -147,11 +160,22 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 			}
 			state.Draft.BudgetMinor = patch.BudgetMinor
 		}
+		if patch.BudgetScope == "unlimited" || patch.BudgetScope == "free" {
+			state.Draft.BudgetScope = patch.BudgetScope
+			state.Draft.BudgetMinor = 0
+		}
 		if patch.BudgetScope == "total" || patch.BudgetScope == "per_person" {
 			state.Draft.BudgetScope = patch.BudgetScope
 		}
 		state.Awaiting, reply.Text = draftQuestion(state.Draft)
 		if state.Awaiting != "" {
+			if state.Awaiting == "service_id" && len(guest.Services) > 0 {
+				var names []string
+				for _, service := range guest.Services {
+					names = append(names, service.Name)
+				}
+				reply.Text += " В студии есть " + strings.Join(names, ", ") + "."
+			}
 			return reply, nil
 		}
 		d := state.Draft
@@ -159,9 +183,9 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		if d.BudgetScope == "per_person" {
 			total *= int64(d.GroupSize)
 		}
-		p := Preferences{ServiceID: d.ServiceID, GroupSize: d.GroupSize, BudgetTotalMinor: total, Windows: d.Windows}
+		p := Preferences{BudgetUnlimited: d.BudgetScope == "unlimited", ServiceID: d.ServiceID, GroupSize: d.GroupSize, BudgetTotalMinor: total, Windows: d.Windows}
 		if state.RequestID == "" {
-			req, err := h.tools.CreateWaitRequest(ctx, a, CreateWaitRequest{CommandID: id, Preferences: p})
+			req, err := h.tools.CreateWaitRequest(ctx, a, CreateWaitRequest{CommandID: id, ThreadID: threadID, Preferences: p})
 			if err != nil {
 				return reply, err
 			}
@@ -209,16 +233,18 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		}
 		state.Offer, state.Options = quote, nil
 		limit := result.BudgetTotalMinor
-		if limit <= 0 {
+		limited := limit > 0
+		if !limited && result.Patch.BudgetScope != "unlimited" {
 			for _, request := range guest.Requests {
 				if request.RequestID == state.RequestID {
 					limit = request.Preferences.BudgetTotalMinor
+					limited = !request.Preferences.BudgetUnlimited
 					break
 				}
 			}
 		}
 		for _, option := range options {
-			if limit <= 0 || option.TotalMinor <= limit {
+			if !limited || option.TotalMinor <= limit {
 				state.Options = append(state.Options, option)
 			}
 			if len(state.Options) == 3 {
@@ -265,11 +291,17 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		state.Offer, state.Options = nil, nil
 		reply.Text = "Студия подтвердила доступность выбранного занятия. Новое предложение появится в чате."
 	case "leave":
-		if err := h.tools.LeaveWaitlist(ctx, a, id); err != nil {
+		var err error
+		if threadID != "" {
+			err = h.tools.LeaveRequest(ctx, a, threadID, id)
+		} else {
+			err = h.tools.LeaveWaitlist(ctx, a, id)
+		}
+		if err != nil {
 			return reply, err
 		}
 		*state = turnState{}
-		reply.Text = "Вы вышли из листа ожидания. Оформленные брони сохраняются."
+		reply.Text = "Заявка снята с подбора. Оформленные брони сохраняются."
 	case "decline":
 		offer := activeQuote(guest.Offers, result.OfferID)
 		if offer == nil || result.OfferID == "" {

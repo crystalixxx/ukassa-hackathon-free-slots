@@ -35,12 +35,12 @@ const navigation: NavItem[] = [
 
 interface SidebarProps {
   studioName?: string
-  guestChatAvailable: boolean
+  publicPath?: string
   page: StudioPage
   onNavigate: (page: StudioPage) => void
 }
 
-export function Sidebar({ page, studioName, guestChatAvailable, onNavigate }: SidebarProps) {
+export function Sidebar({ page, studioName, publicPath, onNavigate }: SidebarProps) {
   return (
     <aside className="fs-sidebar">
       <a
@@ -91,19 +91,11 @@ export function Sidebar({ page, studioName, guestChatAvailable, onNavigate }: Si
       </nav>
 
       <div className="fs-sidebar-bottom">
-        {guestChatAvailable ? <a
-          href="/chat"
-          className="fs-nav-item"
-          title="Чат гостя"
-        >
+        {publicPath && <a href={publicPath} target="_blank" rel="noopener noreferrer" className="fs-nav-item" title="Страница для клиентов">
           <Icon name="chat" size={19} />
-          <span>Чат гостя</span>
+          <span>Страница для клиентов</span>
           <Icon name="external" size={14} />
-        </a> : <button type="button" className="fs-nav-item" title="Пригласить гостя"
-          onClick={() => onNavigate('onboarding')}>
-          <Icon name="chat" size={19} />
-          <span>Пригласить гостя</span>
-        </button>}
+        </a>}
 
         <div className="fs-profile">
           <div className="fs-avatar">А</div>

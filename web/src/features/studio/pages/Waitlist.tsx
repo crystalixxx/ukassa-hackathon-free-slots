@@ -1,5 +1,6 @@
 
 import { useState } from 'react'
+import { StudioPublicLink } from '../components/StudioPublicLink'
 import { Icon } from '../components/Icon'
 import { money, type WaitlistRow } from '../../../api/client'
 
@@ -9,7 +10,7 @@ const labels = {
 }
 const weekdays = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
 
-export function Waitlist({ requests }: { requests?: WaitlistRow[] }) {
+export function Waitlist({ requests, publicPath }: { requests?: WaitlistRow[]; publicPath?: string }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
   const term = search.trim().toLocaleLowerCase('ru')
@@ -26,6 +27,8 @@ export function Waitlist({ requests }: { requests?: WaitlistRow[] }) {
           Управление запросами клиентов на свободные места
         </p>
       </div>
+
+      {publicPath && <StudioPublicLink path={publicPath} />}
 
       <div className="fs-waitlist-metrics">
         {[
@@ -93,7 +96,7 @@ export function Waitlist({ requests }: { requests?: WaitlistRow[] }) {
                   <td>{service_name}{preferences.windows.map((w, index) => (
                     <div key={index}>{w.weekdays.map(d => weekdays[d]).join(', ')} с {w.earliest_local}</div>
                   ))}</td>
-                  <td>{preferences.group_size}</td><td>{money(preferences.budget_total_minor)}</td>
+                  <td>{preferences.group_size}</td><td>{preferences.budget_unlimited ? 'Без ограничения' : money(preferences.budget_total_minor)}</td>
                   <td>{labels[status]}</td>
                 </tr>
               ))}

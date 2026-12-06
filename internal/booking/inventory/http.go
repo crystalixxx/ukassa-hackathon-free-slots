@@ -47,11 +47,14 @@ func (i Inventory) Register(mux *http.ServeMux) {
 	registerInput(mux, i, c, "POST /internal/offers/{id}/decline", true, i.decline)
 	mux.HandleFunc("GET /internal/guest-context", i.authorized("/internal/guest-context", func(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 		var result guestContext
-		err := i.transaction(r.Context(), a.StudioID, func(tx *sql.Tx) error {
-			var err error
+		tx, err := i.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err == nil {
+			defer tx.Rollback()
 			result, err = i.contextForGuest(r.Context(), tx, a)
-			return err
-		})
+			if err == nil {
+				err = tx.Commit()
+			}
+		}
 		respond(w, result, err)
 	}))
 }
@@ -169,7 +172,7 @@ func respond(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, ErrDepositsUnavailable):
 		platform.Error(w, 503, "payment_unavailable", "Студия пока не принимает предоплату. Ваша заявка остаётся в очереди.")
 	case errors.Is(err, errAlreadyWaiting):
-		platform.Error(w, 409, "already_waiting", "Ваша заявка уже в очереди. Её можно изменить в этом чате.")
+		platform.Error(w, 409, "already_waiting", "У вас уже есть заявка на это занятие. Откройте её в разделе «Мои заявки».")
 	case errors.Is(err, errQuota):
 		platform.Error(w, 409, "quota_unavailable", "Остаток мест изменился или мест недостаточно. Проверьте расписание.")
 	case errors.Is(err, ErrPlacesUnavailable):

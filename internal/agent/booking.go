@@ -11,6 +11,8 @@ import (
 // BookingTools is the service boundary available to an Agent turn.
 // The actor is supplied by the session or event handler, not by the model.
 type BookingTools interface {
+	StartThread(context.Context, platform.Actor, inventory.StartThread) (inventory.RequestThread, error)
+	LeaveRequest(context.Context, platform.Actor, string, string) error
 	GuestContext(context.Context, platform.Actor) (GuestContext, error)
 	CreateWaitRequest(context.Context, platform.Actor, CreateWaitRequest) (WaitRequest, error)
 	UpdateWaitRequest(context.Context, platform.Actor, string, UpdateWaitRequest) (WaitRequest, error)
@@ -23,17 +25,20 @@ type BookingTools interface {
 }
 
 type GuestContext struct {
-	AcceptsDeposits bool                `json:"accepts_deposits"`
-	Services        []inventory.Service `json:"services"`
-	Timezone        string              `json:"timezone"`
-	Requests        []WaitRequest       `json:"requests"`
-	Offers          []inventory.Quote   `json:"offers"`
+	Threads         []inventory.RequestThread `json:"threads,omitempty"`
+	OfferStates     []inventory.OfferState    `json:"offer_states,omitempty"`
+	AcceptsDeposits bool                      `json:"accepts_deposits"`
+	Services        []inventory.Service       `json:"services"`
+	Timezone        string                    `json:"timezone"`
+	Requests        []WaitRequest             `json:"requests"`
+	Offers          []inventory.Quote         `json:"offers"`
 }
 type Window = inventory.Window
 type Preferences = inventory.Preferences
 type WaitRequest = inventory.WaitRequest
 
 type CreateWaitRequest struct {
+	ThreadID    string      `json:"thread_id,omitempty"`
 	CommandID   string      `json:"command_id"`
 	Preferences Preferences `json:"preferences"`
 }

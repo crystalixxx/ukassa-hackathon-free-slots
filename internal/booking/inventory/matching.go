@@ -46,7 +46,7 @@ func nextCandidate(ctx context.Context, tx *sql.Tx, studio string, s slot, befor
  FROM booking.wait_requests r JOIN booking.inventory_studios st ON st.id=r.studio_id
 
  WHERE r.studio_id=$1 AND r.left_at IS NULL AND r.preferences->>'service_id'=$2
- AND (r.preferences->>'group_size')::int <= $3 AND (r.preferences->>'group_size')::bigint * $4::bigint <= (r.preferences->>'budget_total_minor')::bigint
+ AND (r.preferences->>'group_size')::int <= $3 AND (COALESCE((r.preferences->>'budget_unlimited')::boolean,false) OR (r.preferences->>'group_size')::bigint * $4::bigint <= (r.preferences->>'budget_total_minor')::bigint)
  AND booking.in_window(r.preferences->'windows',$5::timestamptz AT TIME ZONE st.timezone)
  AND ($6::bigint=0 OR r.queue_position<$6)
  AND NOT EXISTS (SELECT FROM booking.offers o WHERE o.request_id=r.id AND

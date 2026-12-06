@@ -1,6 +1,7 @@
+import { useGuest } from '../../api/guestContext'
 import { useEffect, useRef, useState } from 'react'
 import type { components } from '../../api/schema'
-import { guest, checked, date, money, problem, type Booking, type Quote } from '../../api/client'
+import { checked, date, money, problem, type Booking, type Quote } from '../../api/client'
 
 interface Props {
   offer?: Quote
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Props) {
+  const guest = useGuest()
   const [acceptedId, setId] = useState<string>()
   const id = bookingId ?? acceptedId ?? state?.booking_id
   const active = state?.status === 'open'

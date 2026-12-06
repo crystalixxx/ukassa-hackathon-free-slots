@@ -59,7 +59,21 @@ func (h chat) history(w http.ResponseWriter, r *http.Request, a platform.Actor) 
 			return
 		}
 	}
-	rows, err := h.db.QueryContext(r.Context(), "SELECT id,body FROM agent.messages WHERE studio_id=$1 AND guest_id=$2 AND seq>$3 ORDER BY seq LIMIT 100", a.StudioID, a.GuestID, seq)
+	thread := r.URL.Query().Get("request_id")
+	var offers, bookings []string
+	if thread != "" && thread != "archive" {
+		context, err := h.tools.GuestContext(r.Context(), a)
+		if err != nil {
+			h.scopedFailure(w, err)
+			return
+		}
+		if _, ok := context.thread(thread); !ok {
+			platform.Error(w, 404, "not_found", "Заявка не найдена.")
+			return
+		}
+		_, offers, bookings = context.forThread(thread)
+	}
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id,body FROM agent.messages WHERE studio_id=$1 AND guest_id=$2 AND seq>$3`+scopeSQL+` ORDER BY seq LIMIT 100`, a.StudioID, a.GuestID, seq, thread, arrayJSON(offers), arrayJSON(bookings))
 	if err != nil {
 		platform.DBError(w, err)
 		return
@@ -128,10 +142,7 @@ func complete(w http.ResponseWriter, tx *sql.Tx, err error, result any) {
 	platform.JSON(w, 200, result)
 }
 func (h chat) send(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
-	var body struct {
-		ID   string  `json:"message_id"`
-		Text *string `json:"text"`
-	}
+	var body sendInput
 	if !platform.Read(w, r, &body) {
 		return
 	}
@@ -139,14 +150,31 @@ func (h chat) send(w http.ResponseWriter, r *http.Request, actor platform.Actor)
 		platform.Error(w, 400, "validation_failed", "Нужны message_id и text.")
 		return
 	}
-	if h.model != nil && strings.TrimSpace(*body.Text) != "/offers" {
-		h.liveTurn(w, r, actor, body.ID, strings.TrimSpace(*body.Text))
+	if len(body.RequestID) > 128 || body.RequestID == "archive" || (body.Choice != "" && (body.RequestID == "" || body.InReplyTo == "" || (body.Choice != "add" && body.Choice != "replace"))) {
+		platform.Error(w, 400, "validation_failed", "Проверьте выбранную заявку.")
 		return
+	}
+	text := strings.TrimSpace(*body.Text)
+	body.Text = &text
+	if h.model != nil && strings.TrimSpace(*body.Text) != "/offers" {
+		h.liveTurn(w, r, actor, body)
+		return
+	}
+	if body.RequestID != "" {
+		g, err := h.tools.GuestContext(r.Context(), actor)
+		if err != nil {
+			h.scopedFailure(w, err)
+			return
+		}
+		if _, ok := g.thread(body.RequestID); !ok {
+			platform.Error(w, 404, "not_found", "Заявка не найдена.")
+			return
+		}
 	}
 	var replies []Msg
 	if strings.TrimSpace(*body.Text) == "/offers" {
 		// A read-only tool may be retried. Never hold a DB transaction during HTTP.
-		replies = offerReplies(r.Context(), h.tools, actor)
+		replies = offerReplies(r.Context(), h.tools, actor, body.RequestID)
 	} else {
 		replies = []Msg{{MessageID: "agent:" + body.ID, Kind: "text", Role: "agent",
 			Text: "Чат с ИИ сейчас недоступен. Заполните форму «Заявка на занятие». Предложения появятся здесь."}}
@@ -157,9 +185,10 @@ func (h chat) send(w http.ResponseWriter, r *http.Request, actor platform.Actor)
 		return
 	}
 	defer tx.Rollback()
-	inserted, err := appendMessage(r.Context(), tx, actor, Msg{MessageID: body.ID, Kind: "text", Role: "guest", Text: *body.Text})
+	inserted, err := appendMessage(r.Context(), tx, actor, Msg{MessageID: body.ID, Kind: "text", Role: "guest", Text: *body.Text, RequestID: body.RequestID})
 	if err == nil && inserted {
 		for _, reply := range replies {
+			reply.RequestID = body.RequestID
 			if _, err = appendMessage(r.Context(), tx, actor, reply); err != nil {
 				break
 			}

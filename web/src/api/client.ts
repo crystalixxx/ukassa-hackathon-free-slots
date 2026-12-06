@@ -1,11 +1,14 @@
 import createClient from 'openapi-fetch'
 import type { paths, components, operations } from './schema'
 
-// A studio administrator and each guest receive separate invitation links.
-// The fragment stays in the browser. Refreshes in this tab reuse its session.
+export function clientWithToken(token?: string) {
+  return createClient<paths>({ baseUrl: '/api', headers: token ? { Authorization: 'Bearer ' + token } : undefined })
+}
+// Private administrator links and previously issued guest invitations use a fragment.
 function session(role: 'studio' | 'guest') {
   const key = 'freeslot.' + role
   const url = new URL(window.location.href)
+  if (/^\/s(?:\/|$)/.test(url.pathname)) return clientWithToken()
   const fragment = new URLSearchParams(url.hash.slice(1))
   const invitation = fragment.get(role + '_token')
   if (invitation) {
@@ -16,8 +19,8 @@ function session(role: 'studio' | 'guest') {
     url.hash = fragment.toString()
     window.history.replaceState(window.history.state, '', url)
   }
-  const token = sessionStorage.getItem(key) ?? 'local-' + role
-  return createClient<paths>({ baseUrl: '/api', headers: { Authorization: 'Bearer ' + token } })
+  const token = sessionStorage.getItem(key) ?? (role === 'studio' ? 'local-studio' : undefined)
+  return clientWithToken(token)
 }
 export const guest = session('guest')
 export const studio = session('studio')

@@ -222,7 +222,11 @@ export interface paths {
         /** Расписание текущей студии с существующими записями */
         get: operations["get_studio_schedule"];
         put?: never;
-        post?: never;
+        /**
+         * Добавить даты занятий в расписание
+         * @description Добавляет отдельные занятия и еженедельные серии в часовом поясе студии. Команда выполняется целиком, новые места студия выставляет отдельно.
+         */
+        post: operations["append_studio_schedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -518,6 +522,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guest/request-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Открыть черновик заявки */
+        post: operations["guest_start_request_thread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/request-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Открыть черновик заявки */
+        post: operations["internal_start_request_thread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/studios/{id}/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Войти по общей ссылке студии */
+        post: operations["open_studio_public_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -582,6 +637,12 @@ export interface components {
              * @enum {string}
              */
             role?: "guest" | "agent";
+            request_id?: string;
+            suggested_service_id?: string;
+            target_request_id?: string;
+            /** @enum {string} */
+            choice?: "add" | "replace";
+            in_reply_to?: string;
         } & (unknown & unknown & unknown);
         Window: {
             weekdays: number[];
@@ -592,7 +653,9 @@ export interface components {
             group_size: number;
             budget_total_minor: number;
             windows: components["schemas"]["Window"][];
-        };
+            /** @description Без верхней границы цены. В этом режиме budget_total_minor равен 0. */
+            budget_unlimited?: boolean;
+        } & unknown;
         WaitRequest: {
             request_id: string;
             version: number;
@@ -665,6 +728,8 @@ export interface components {
             configured: boolean;
             /** @description Для этой студии подключён приём предоплаты. */
             accepts_deposits: boolean;
+            /** @description Общий путь к гостевой странице организации, доступный с момента регистрации. */
+            public_path: string;
         };
         StudioService: {
             service_id: string;
@@ -678,12 +743,16 @@ export interface components {
             ref: string;
             service_id: string;
             /** Format: date-time */
-            starts_at: string;
+            starts_at?: string;
             capacity: number;
             price_per_seat_minor: number;
             deposit_per_seat_minor: number;
             bookings: components["schemas"]["InitialBooking"][];
-        };
+            /** @description Местное время студии до минуты, альтернатива starts_at. */
+            starts_local?: string;
+            /** @description Число занятий с интервалом в неделю, включая первое. Исходные записи относятся к первой дате. */
+            weekly_count?: number;
+        } & (unknown | unknown);
         OnboardingCatalog: {
             services: components["schemas"]["StudioService"][];
             sessions: components["schemas"]["InitialSession"][];
@@ -716,6 +785,7 @@ export interface components {
             /** @enum {string} */
             status: "open" | "expired" | "declined" | "replaced" | "stale" | "held" | "confirmed" | "released" | "left" | "payment_unavailable";
             booking_id?: string;
+            service_id?: string;
         };
         GuestWaitlist: {
             services: components["schemas"]["StudioService"][];
@@ -724,6 +794,7 @@ export interface components {
             offer_states: components["schemas"]["GuestOfferState"][];
             /** @description Есть запрос на подбор, в том числе с временным резервом. */
             can_leave: boolean;
+            threads: components["schemas"]["RequestThread"][];
         };
         StudioPaymentReview: {
             booking_id: string;
@@ -733,6 +804,13 @@ export interface components {
             amount_minor: number;
             /** @enum {string} */
             currency: "RUB";
+        };
+        RequestThread: {
+            request_id: string;
+            /** @description Пустая строка, пока гость уточняет занятие. */
+            service_id: string;
+            /** @enum {string} */
+            status: "draft" | "waiting" | "held" | "confirmed" | "closed";
         };
     };
     responses: {
@@ -829,6 +907,8 @@ export interface operations {
             query?: {
                 /** @description Курсор из предыдущей страницы. Без after чтение начинается с начала истории. */
                 after?: string;
+                /** @description Переписка одной заявки. archive — прежняя общая переписка. */
+                request_id?: string;
             };
             header?: never;
             path?: never;
@@ -926,6 +1006,10 @@ export interface operations {
                 "application/json": {
                     message_id: string;
                     text: string;
+                    request_id?: string;
+                    /** @enum {string} */
+                    choice?: "add" | "replace";
+                    in_reply_to?: string;
                 };
             };
         };
@@ -943,6 +1027,7 @@ export interface operations {
                      */
                     "application/json": {
                         message_id: string;
+                        request_id?: string;
                     };
                 };
             };
@@ -1097,6 +1182,8 @@ export interface operations {
                         services: components["schemas"]["StudioService"][];
                         /** @description Для этой студии подключён приём предоплаты. */
                         accepts_deposits: boolean;
+                        threads?: components["schemas"]["RequestThread"][];
+                        offer_states?: components["schemas"]["GuestOfferState"][];
                     };
                 };
             };
@@ -1152,6 +1239,7 @@ export interface operations {
                 "application/json": {
                     command_id: string;
                     preferences: components["schemas"]["Preferences"];
+                    thread_id?: string;
                 };
             };
         };
@@ -1794,6 +1882,87 @@ export interface operations {
             };
         };
     };
+    append_studio_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "command_id": "append-fri",
+                 *       "catalog": {
+                 *         "services": [
+                 *           {
+                 *             "service_id": "watercolor",
+                 *             "name": "Акварель"
+                 *           }
+                 *         ],
+                 *         "sessions": [
+                 *           {
+                 *             "ref": "fri-01",
+                 *             "service_id": "watercolor",
+                 *             "starts_at": "2026-12-11T19:30:00+05:00",
+                 *             "capacity": 2,
+                 *             "price_per_seat_minor": 180000,
+                 *             "deposit_per_seat_minor": 40000,
+                 *             "bookings": [
+                 *               {
+                 *                 "ref": "original-1",
+                 *                 "seats": 1
+                 *               },
+                 *               {
+                 *                 "ref": "original-2",
+                 *                 "seats": 1
+                 *               }
+                 *             ]
+                 *           }
+                 *         ]
+                 *       }
+                 *     }
+                 */
+                "application/json": {
+                    command_id: string;
+                    catalog: components["schemas"]["OnboardingCatalog"];
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioProfile"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Идентификатор команды или занятия уже использован для другой записи. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Сервис проверки сессий недоступен. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     post_studio_bookings_id_cancel: {
         parameters: {
             query?: never;
@@ -2325,6 +2494,7 @@ export interface operations {
                 "application/json": {
                     command_id: string;
                     preferences: components["schemas"]["Preferences"];
+                    thread_id?: string;
                 };
             };
         };
@@ -2475,6 +2645,7 @@ export interface operations {
             content: {
                 "application/json": {
                     command_id: string;
+                    request_id?: string;
                 };
             };
         };
@@ -2524,6 +2695,7 @@ export interface operations {
             content: {
                 "application/json": {
                     command_id: string;
+                    request_id?: string;
                 };
             };
         };
@@ -2619,6 +2791,126 @@ export interface operations {
                 };
             };
             503: components["responses"]["PaymentUnavailable"];
+        };
+    };
+    guest_start_request_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    command_id: string;
+                    service_id?: string;
+                    replaces?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestThread"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    internal_start_request_thread: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Студия из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена. */
+                "X-Studio-ID"?: components["parameters"]["DelegatedStudio"];
+                /** @description Гость из доверенного контекста Agent. Используется Booking после проверки служебного Bearer-токена. */
+                "X-Guest-ID"?: components["parameters"]["DelegatedGuest"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    command_id: string;
+                    service_id?: string;
+                    replaces?: string;
+                    /** @description Черновик, в котором агент распознал занятие. При уже открытой заявке на это занятие возвращается её переписка. */
+                    draft_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Успех */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestThread"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            403: components["responses"]["Forbidden"];
+            /** @description Конфликт версии или состояния */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    open_studio_public_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Случайный секрет этого браузера для данной студии. */
+                    browser_key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Личная сессия посетителя в выбранной студии. Повторный вход с тем же ключом возвращает ту же сессию. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        guest_token: string;
+                        studio_name: string;
+                        timezone: string;
+                    };
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            404: components["responses"]["NotFound"];
         };
     };
 }

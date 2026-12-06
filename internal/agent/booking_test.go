@@ -91,7 +91,7 @@ func TestBookingHTTPTools(t *testing.T) {
 			return e
 		}},
 		{"POST", "/internal/wait-requests", `{"command_id":"key","preferences":{"service_id":"s","group_size":2,"budget_total_minor":10,"windows":[]}}`, `{"request_id":"r"}`, func() error {
-			_, e := c.CreateWaitRequest(ctx, actor, CreateWaitRequest{"key", Preferences{ServiceID: "s", GroupSize: 2, BudgetTotalMinor: 10, Windows: []Window{}}})
+			_, e := c.CreateWaitRequest(ctx, actor, CreateWaitRequest{CommandID: "key", Preferences: Preferences{ServiceID: "s", GroupSize: 2, BudgetTotalMinor: 10, Windows: []Window{}}})
 			return e
 		}},
 		{"PATCH", "/internal/wait-requests/r%2Fx", `{"command_id":"key","expected_version":2,"preferences":{"service_id":"s","group_size":2,"budget_total_minor":10,"windows":[]},"decline_offer_id":"old"}`, `{"version":3}`, func() error {

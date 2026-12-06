@@ -2,18 +2,20 @@
 import { useState } from 'react'
 
 import {
-  date, money, type PaymentReview,
+  date, money, type PaymentReview, type StudioProfile,
   type Schedule as ScheduleData,
 } from '../../../api/client'
 
 import { Icon } from '../components/Icon'
 import { PaymentReviews } from '../components/PaymentReviews'
+import { ScheduleEditor } from '../components/ScheduleEditor'
 import { SessionQuota } from '../components/SessionQuota'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
 interface ScheduleProps {
   reviews: PaymentReview[]
-  acceptsDeposits?: boolean
+  profile?: StudioProfile
+  onSaved: (profile: StudioProfile) => void
   timezone?: string
   schedule?: ScheduleData
   busy: boolean
@@ -23,6 +25,7 @@ interface ScheduleProps {
 
 interface SelectedBooking {
   id: string
+  sessionId: string
   manual: boolean
   startsAt: string
   seats: number
@@ -30,15 +33,19 @@ interface SelectedBooking {
 
 export function Schedule({
   reviews,
-  acceptsDeposits,
+  profile,
+  onSaved,
   timezone,
   schedule,
   busy,
   onCancel,
   mutate,
 }: ScheduleProps) {
+  const [editing, setEditing] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [selected, setSelected] =
     useState<SelectedBooking | null>(null)
+  const [lastCanceled, setLastCanceled] = useState<SelectedBooking | null>(null)
 
   async function confirmCancel() {
     if (!selected || busy) return
@@ -46,6 +53,7 @@ export function Schedule({
     const success = await onCancel(selected.id)
 
     if (success) {
+      setLastCanceled(selected)
       setSelected(null)
     } else {
       window.alert(
@@ -64,9 +72,12 @@ export function Schedule({
     <div className="fs-page">
       <div className="fs-page-heading">
         <h1>Расписание</h1>
-        <p>Управление занятиями и бронированиями</p>
+        {profile && !editing && <button className="fs-button" onClick={() => {setSaved(false); setEditing(true)}}>Добавить в расписание</button>}
       </div>
 
+      {editing && profile && <ScheduleEditor profile={profile} initial={!profile.configured} onClose={() => setEditing(false)}
+        onSaved={next => { setEditing(false); setSaved(true); onSaved(next) }} />}
+      {saved && <p role="status">Занятия добавлены. Выберите дату, чтобы выставить места.</p>}
       <PaymentReviews reviews={reviews} schedule={schedule} timezone={timezone} busy={busy} mutate={mutate} />
 
       {!schedule ? (
@@ -119,8 +130,17 @@ export function Schedule({
                 </span>
               </div>
 
-              {acceptsDeposits === false && session.deposit_per_seat_minor > 0 && Date.parse(session.starts_at) > Date.now() && (
-                <p className="fs-payment-notice">Для предложений в чате подключите приём предоплаты. Сейчас доступна ручная запись.</p>
+              {lastCanceled?.sessionId === session.session_id && (
+                <p className="fs-quota" role="status">
+                  {lastCanceled.manual
+                    ? `Ручная запись отменена. Возвращено мест в FreeSlot: ${lastCanceled.seats}.`
+                    : `Исходная запись отменена. Освобождено мест в расписании студии: ${lastCanceled.seats}.`}
+                  {!lastCanceled.manual && session.publishable_seats > 0 && Date.parse(session.starts_at) > Date.now()
+                    && ' Чтобы предложить места гостям из очереди, нажмите «Выставить места».'}
+                </p>
+              )}
+              {profile?.accepts_deposits === false && session.deposit_per_seat_minor > 0 && Date.parse(session.starts_at) > Date.now() && (
+                <p className="fs-quota">До подключения магазина для этой даты доступна ручная запись.</p>
               )}
               {session.service_name && (
                 <SessionQuota session={session} busy={busy} mutate={mutate} />
@@ -158,6 +178,7 @@ export function Schedule({
                               onClick={() =>
                                 setSelected({
                                   id: booking.booking_id,
+                                  sessionId: session.session_id,
                                   manual: Boolean(booking.guest_name),
                                   startsAt: session.starts_at,
                                   seats: booking.seats,

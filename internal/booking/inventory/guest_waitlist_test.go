@@ -99,3 +99,117 @@ func TestPostgresGuestOfferHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestSeparateActivityRequests(t *testing.T) {
+	f := newFixture(t)
+	f.exec("INSERT INTO booking.services(studio_id,id) VALUES($1,'jump')", f.actor.StudioID)
+	f.exec("UPDATE booking.sessions SET service_id='jump',price_per_seat=600000,deposit_per_seat=0 WHERE id=$1", f.sat)
+	wheel := f.wait("pair", preferences())
+	p := preferences()
+	p.ServiceID = "jump"
+	p.Windows[0].Weekdays = []int{6}
+	p.Windows[0].EarliestLocal = "00:00"
+	p.BudgetTotalMinor = 0
+	p.BudgetUnlimited = true
+	f.call(f.actor, "PATCH", "/guest/wait-requests/"+wheel.RequestID, map[string]any{"command_id": "overwrite", "expected_version": wheel.Version, "preferences": p}, 400, nil)
+	var thread inventory.RequestThread
+	f.call(f.actor, "POST", "/guest/request-threads", inventory.StartThread{CommandID: "start", ServiceID: "jump"}, 200, &thread)
+	var req inventory.WaitRequest
+	create := map[string]any{"command_id": "submit", "thread_id": thread.RequestID, "preferences": p}
+	f.call(f.actor, "POST", "/guest/wait-requests", create, 200, &req)
+	f.call(f.actor, "POST", "/guest/wait-requests", create, 200, &req)
+	if req.RequestID != thread.RequestID {
+		t.Fatal("draft lost its conversation")
+	}
+	q := f.only("pair")
+	if q.TotalMinor != 1200000 {
+		t.Fatal(q)
+	}
+	var booking checkout.BookingStatus
+	f.call(f.actor, "POST", "/guest/offers/"+q.OfferID+"/accept", checkout.AcceptRequest{CommandID: "book", ExpectedVersion: q.Version}, 200, &booking)
+	var queue guestQueue
+	f.call(f.actor, "GET", "/guest/wait-requests", nil, 200, &queue)
+	if booking.Status != "CONFIRMED" || len(queue.Requests) != 1 || queue.Requests[0].RequestID != wheel.RequestID {
+		t.Fatalf("independent booking: %v, %v", booking, queue)
+	}
+	f.call(f.actor, "POST", "/guest/waitlist/leave", map[string]string{"command_id": "leave-one", "request_id": wheel.RequestID}, 200, nil)
+	f.call(f.actor, "GET", "/guest/bookings/"+booking.BookingID, nil, 200, &booking)
+	if booking.Status != "CONFIRMED" {
+		t.Fatal(booking)
+	}
+}
+
+func TestReplaceOnlyAfterNewRequestIsReady(t *testing.T) {
+	f := newFixture(t)
+	f.exec("INSERT INTO booking.services(studio_id,id) VALUES($1,'jump')", f.actor.StudioID)
+	old := f.wait("pair", preferences())
+	f.cancel("1")
+	f.cancel("2")
+	offer := f.only("pair")
+	var draft inventory.RequestThread
+	f.call(f.actor, "POST", "/guest/request-threads", inventory.StartThread{CommandID: "new", ServiceID: "jump", Replaces: old.RequestID}, 200, &draft)
+	if f.only("pair") != offer {
+		t.Fatal("starting a draft consumed the original offer")
+	}
+	p := preferences()
+	p.ServiceID = "jump"
+	in := map[string]any{"thread_id": draft.RequestID, "command_id": "finish", "preferences": p}
+	f.call(f.actor, "POST", "/guest/wait-requests", in, 200, nil)
+	f.call(f.actor, "POST", "/guest/wait-requests", in, 200, nil)
+	var queue guestQueue
+	f.call(f.actor, "GET", "/guest/wait-requests", nil, 200, &queue)
+	if len(queue.Requests) != 1 || queue.Requests[0].RequestID != draft.RequestID || len(f.offers("pair")) != 0 {
+		t.Fatal(queue)
+	}
+}
+
+func TestReplaceUnsubmittedDraft(t *testing.T) {
+	f := newFixture(t)
+	f.exec("INSERT INTO booking.services(studio_id,id) VALUES($1,'jump')", f.actor.StudioID)
+	var wheel, jump inventory.RequestThread
+	f.call(f.actor, "POST", "/guest/request-threads", inventory.StartThread{CommandID: "wheel", ServiceID: "wheel"}, 200, &wheel)
+	f.call(f.actor, "POST", "/guest/request-threads", inventory.StartThread{CommandID: "jump", ServiceID: "jump", Replaces: wheel.RequestID}, 200, &jump)
+	p := preferences()
+	p.ServiceID = "jump"
+	f.call(f.actor, "POST", "/guest/wait-requests", map[string]any{"thread_id": jump.RequestID, "command_id": "submit", "preferences": p}, 200, nil)
+	var list struct{ Threads []inventory.RequestThread }
+	f.call(f.actor, "GET", "/guest/wait-requests", nil, 200, &list)
+	states := map[string]string{}
+	for _, r := range list.Threads {
+		states[r.RequestID] = r.Status
+	}
+	if states[wheel.RequestID] != "closed" || states[jump.RequestID] != "waiting" {
+		t.Fatal(states)
+	}
+}
+
+func TestStartWithoutActivityAndBindSameConversation(t *testing.T) {
+	f := newFixture(t)
+	var draft, replay inventory.RequestThread
+	start := inventory.StartThread{CommandID: "start"}
+	f.call(f.actor, "POST", "/guest/request-threads", start, 200, &draft)
+	f.call(f.actor, "POST", "/guest/request-threads", start, 200, &replay)
+	if draft != replay || draft.ServiceID != "" || draft.RequestID == "" {
+		t.Fatal(draft, replay)
+	}
+	bind := inventory.StartThread{CommandID: "bind", DraftID: draft.RequestID, ServiceID: "wheel"}
+	other := f.actor
+	other.GuestID = "another"
+	f.call(other, "POST", "/internal/request-threads", bind, 409, nil)
+	var bound inventory.RequestThread
+	f.call(f.actor, "POST", "/internal/request-threads", bind, 200, &bound)
+	if bound.RequestID != draft.RequestID || bound.ServiceID != "wheel" {
+		t.Fatal(bound)
+	}
+	var req inventory.WaitRequest
+	f.call(f.actor, "POST", "/guest/wait-requests", map[string]any{"thread_id": draft.RequestID, "command_id": "save", "preferences": preferences()}, 200, &req)
+	if req.RequestID != draft.RequestID {
+		t.Fatal(req)
+	}
+	f.call(f.actor, "POST", "/guest/request-threads", inventory.StartThread{CommandID: "next"}, 200, &draft)
+	bind.CommandID, bind.DraftID = "bind-next", draft.RequestID
+	f.call(f.actor, "POST", "/internal/request-threads", bind, 200, &bound)
+	if bound.RequestID != req.RequestID || bound.Status != "waiting" {
+		t.Fatal("duplicate activity did not reference the existing request", bound)
+	}
+}

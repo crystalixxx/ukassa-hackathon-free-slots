@@ -15,6 +15,7 @@ type Window struct {
 	EarliestLocal string `json:"earliest_local"`
 }
 type Preferences struct {
+	BudgetUnlimited  bool     `json:"budget_unlimited,omitempty"`
 	ServiceID        string   `json:"service_id"`
 	GroupSize        int      `json:"group_size"`
 	BudgetTotalMinor int64    `json:"budget_total_minor"`
@@ -26,17 +27,20 @@ type WaitRequest struct {
 	Preferences Preferences `json:"preferences"`
 }
 type changeRequest struct {
+	ThreadID        string      `json:"thread_id,omitempty"`
 	CommandID       string      `json:"command_id"`
 	ExpectedVersion int         `json:"expected_version"`
 	Preferences     Preferences `json:"preferences"`
 	DeclineOfferID  string      `json:"decline_offer_id"`
 }
 type guestContext struct {
-	AcceptsDeposits bool          `json:"accepts_deposits"`
-	Services        []Service     `json:"services"`
-	Timezone        string        `json:"timezone"`
-	Requests        []WaitRequest `json:"requests"`
-	Offers          []Quote       `json:"offers"`
+	Threads         []RequestThread `json:"threads,omitempty"`
+	OfferStates     []OfferState    `json:"offer_states,omitempty"`
+	AcceptsDeposits bool            `json:"accepts_deposits"`
+	Services        []Service       `json:"services"`
+	Timezone        string          `json:"timezone"`
+	Requests        []WaitRequest   `json:"requests"`
+	Offers          []Quote         `json:"offers"`
 }
 
 var errInvalid = errors.New("invalid request")
@@ -45,6 +49,12 @@ func (i Inventory) contextForGuest(ctx context.Context, tx *sql.Tx, a platform.A
 	out, err := i.guestPreferences(ctx, tx, a)
 	if err == nil {
 		out.Offers, err = i.openOffers(ctx, tx, a)
+	}
+	if err == nil {
+		out.Threads, err = requestThreads(ctx, tx, a)
+	}
+	if err == nil {
+		out.OfferStates, err = i.offerStates(ctx, tx, a, out.AcceptsDeposits)
 	}
 	return out, err
 }
@@ -123,7 +133,7 @@ func (i Inventory) saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor
 	if err != nil {
 		return nil, err
 	}
-	if !known || p.GroupSize > 1<<31-1 {
+	if !known || (p.BudgetUnlimited && p.BudgetTotalMinor != 0) || p.GroupSize > 1<<31-1 {
 		return nil, errInvalid
 	}
 	raw, err := json.Marshal(p)
@@ -133,17 +143,46 @@ func (i Inventory) saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor
 	result := WaitRequest{RequestID: id, Preferences: p}
 	if id == "" {
 		result.RequestID = rand.Text()
+		if input.ThreadID != "" {
+			if err := checkEditableActivity(ctx, tx, a, p.ServiceID); err != nil {
+				return nil, err
+			}
+			var replaces string
+			err = tx.QueryRowContext(ctx, `DELETE FROM booking.request_drafts WHERE id=$1 AND studio_id=$2 AND guest_id=$3 AND (service_id IS NULL OR service_id=$4) AND NOT closed RETURNING COALESCE(replaces,'')`, input.ThreadID, a.StudioID, a.GuestID, p.ServiceID).Scan(&replaces)
+			if err != nil {
+				return nil, err
+			}
+			result.RequestID = input.ThreadID
+			if replaces != "" {
+				if _, err := tx.ExecContext(ctx, "UPDATE booking.request_drafts SET closed=true WHERE id=$1 AND studio_id=$2 AND guest_id=$3", replaces, a.StudioID, a.GuestID); err != nil {
+					return nil, err
+				}
+
+				// A guest may already have accepted the old offer while completing the draft.
+				// Keep that booking and only withdraw an editable wait request.
+				if _, err := tx.ExecContext(ctx, `UPDATE booking.wait_requests r SET left_at=now(),version=version+1 WHERE id=$1 AND studio_id=$2 AND guest_id=$3 AND left_at IS NULL AND NOT EXISTS(SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('held','confirmed'))`, replaces, a.StudioID, a.GuestID); err != nil {
+					return nil, err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE booking.offers o SET status='stale' FROM booking.wait_requests r WHERE r.id=$1 AND r.left_at IS NOT NULL AND o.request_id=r.id AND o.status='open'`, replaces); err != nil {
+					return nil, err
+				}
+			}
+		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO booking.wait_requests(id,studio_id,guest_id,preferences)
  VALUES($1,$2,$3,$4) RETURNING version`, result.RequestID, a.StudioID, a.GuestID, string(raw)).Scan(&result.Version)
 	} else {
 		var current int
-		err = tx.QueryRowContext(ctx, `SELECT version FROM booking.wait_requests r WHERE id=$1 AND studio_id=$2 AND guest_id=$3 AND left_at IS NULL
- AND NOT EXISTS (SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('held','confirmed'))`, id, a.StudioID, a.GuestID).Scan(&current)
+		var originalService string
+		err = tx.QueryRowContext(ctx, `SELECT version,preferences->>'service_id' FROM booking.wait_requests r WHERE id=$1 AND studio_id=$2 AND guest_id=$3 AND left_at IS NULL
+ AND NOT EXISTS (SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('held','confirmed'))`, id, a.StudioID, a.GuestID).Scan(&current, &originalService)
 		if err != nil {
 			return nil, err
 		}
 		if current != input.ExpectedVersion {
 			return nil, ErrStaleVersion
+		}
+		if originalService != p.ServiceID {
+			return nil, inputError("Для другого занятия откройте отдельную заявку.")
 		}
 		if input.DeclineOfferID != "" {
 			o, err := i.activeOffer(ctx, tx, a, input.DeclineOfferID, 0)
@@ -166,7 +205,7 @@ func (i Inventory) saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor
  AND o.status='open' AND o.valid_until>statement_timestamp()
  AND (o.service_id<>patch.prefs->>'service_id'
       OR o.seats<>(patch.prefs->>'group_size')::int
-      OR o.total_minor>(patch.prefs->>'budget_total_minor')::bigint
+      OR (NOT COALESCE((patch.prefs->>'budget_unlimited')::boolean,false) AND o.total_minor>(patch.prefs->>'budget_total_minor')::bigint)
       OR NOT booking.in_window(patch.prefs->'windows',o.starts_at AT TIME ZONE st.timezone))`, id, string(raw))
 		if err != nil {
 			return nil, err

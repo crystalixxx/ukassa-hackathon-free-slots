@@ -28,7 +28,10 @@ def call(path, *, method="GET", token=None, body=None, expected=200, headers=Non
 def main():
     spec = call("/openapi.json")
     for path, methods in spec["paths"].items():
-        for method in methods:
+        for method, operation in methods.items():
+            if operation.get("security") == []:
+                call(path.replace("{id}", "smoke"), method=method.upper(), body={}, expected=400)
+                continue
             call(path.replace("{id}", "smoke"), method=method.upper(), expected=403)
     # A retry returns the same ID. Changing the payload under that ID is a conflict.
     message = {"message_id": str(uuid4()), "text": "Проверка рабочего окружения"}

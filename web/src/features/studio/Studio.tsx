@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import {
-  studio, guest,
+  studio,
   checked,
   problem,
   type Results,
@@ -25,7 +25,6 @@ import './studio.css'
 export function Studio() {
   const [schedule, setSchedule] = useState<ScheduleData>()
   const [reviews, setReviews] = useState<PaymentReview[]>([])
-  const [guestStudio, setGuestStudio] = useState<string>()
   const [results, setResults] = useState<Results>()
   const [profile, setProfile] = useState<StudioProfile>()
   const [requests, setRequests] = useState<WaitlistRow[]>()
@@ -87,10 +86,6 @@ export function Studio() {
   }
 
   useEffect(() => {
-    const controller = new AbortController()
-    void guest.GET('/guest/session', { signal: controller.signal }).then(({ data }) => {
-      if (!controller.signal.aborted) setGuestStudio(data?.studio_id)
-    }).catch(() => {})
     void refresh()
 
     const timer = window.setInterval(() => {
@@ -100,7 +95,6 @@ export function Studio() {
     }, 3000)
 
     return () => {
-      controller.abort()
       window.clearInterval(timer)
     }
   }, [])
@@ -123,6 +117,12 @@ export function Studio() {
     }
   }
 
+  function scheduleSaved(next: StudioProfile) {
+    setProfile(next)
+    setPage('schedule')
+    void refresh()
+  }
+
   async function cancel(id: string): Promise<boolean> {
     const key = commands.current.get(id) ?? crypto.randomUUID()
     commands.current.set(id, key)
@@ -143,7 +143,7 @@ export function Studio() {
       <Sidebar
         page={page}
         studioName={profile?.name}
-        guestChatAvailable={Boolean(profile && profile.studio_id === guestStudio)}
+        publicPath={profile?.public_path}
         onNavigate={setPage}
       />
 
@@ -161,14 +161,6 @@ export function Studio() {
             </div>
           )}
 
-          {profile?.accepts_deposits === false && (page === 'onboarding' || page === 'overview') && (
-            <p className="fs-payment-notice">
-              <strong>Предоплата пока не подключена.</strong>{' '}
-              В чате можно бронировать занятия с нулевой предоплатой. Для остальных занятий агент сохранит заявку в очереди. Вы можете записать гостя вручную и принять оплату в студии.
-              Для подключения магазина обратитесь к команде FreeSlot.
-            </p>
-          )}
-
           {page === 'overview' && (
             <Overview
               results={results}
@@ -181,7 +173,8 @@ export function Studio() {
           {page === 'schedule' && (
             <Schedule
               reviews={reviews}
-              acceptsDeposits={profile?.accepts_deposits}
+              profile={profile}
+              onSaved={scheduleSaved}
               timezone={profile?.timezone}
               schedule={schedule}
               busy={busy}
@@ -190,12 +183,9 @@ export function Studio() {
             />
           )}
 
-          {page === 'waitlist' && <Waitlist requests={requests} />}
-          {page === 'onboarding' && <Onboarding profile={profile} onImported={(next) => {
-            setPage('onboarding')
-            setProfile(next)
-            void refresh()
-          }} />}
+          {page === 'waitlist' && <Waitlist requests={requests} publicPath={profile?.public_path} />}
+          {page === 'onboarding' && <Onboarding profile={profile} onSaved={scheduleSaved}
+            onOpenSchedule={() => setPage('schedule')} onOpenWaitlist={() => setPage('waitlist')} />}
         </div>
       </div>
     </div>

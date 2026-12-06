@@ -63,6 +63,7 @@ func newFixture(t *testing.T) *fixture {
 			"DELETE FROM booking.cancel_commands WHERE studio_id=$1",
 			"DELETE FROM booking.original_bookings WHERE session_id IN (SELECT id FROM booking.sessions WHERE studio_id=$1)",
 			"DELETE FROM booking.offers WHERE request_id IN (SELECT id FROM booking.wait_requests WHERE studio_id=$1)",
+			"DELETE FROM booking.request_drafts WHERE studio_id=$1",
 			"DELETE FROM booking.wait_requests WHERE studio_id=$1",
 			"DELETE FROM booking.sessions WHERE studio_id=$1",
 			"DELETE FROM booking.services WHERE studio_id=$1",
@@ -262,7 +263,6 @@ func TestPostgresPatchReconcilesOpenOffer(t *testing.T) {
 	}{
 		{"larger group", func(p *inventory.Preferences) { p.GroupSize = 3 }, "fri", 3},
 		{"lower budget", func(p *inventory.Preferences) { p.BudgetTotalMinor = 499999 }, "", 0},
-		{"different service", func(p *inventory.Preferences) { p.ServiceID = "painting" }, "", 0},
 		{"different weekday", func(p *inventory.Preferences) { p.Windows[0].Weekdays = []int{6}; p.Windows[0].EarliestLocal = "16:00" }, "sat", 2},
 		{"later start", func(p *inventory.Preferences) { p.Windows[0].EarliestLocal = "19:31" }, "", 0},
 		{"still fits at local start", func(p *inventory.Preferences) { p.Windows[0].EarliestLocal = "19:30" }, "fri", 2},

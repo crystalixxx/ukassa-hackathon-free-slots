@@ -181,3 +181,13 @@ button {
 .guest-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
 .guest-days { display: flex; flex-wrap: wrap; gap: 10px; }
 .guest-days label { display: inline-flex; align-items: center; }
+
+.thread-list { display: grid; gap: 12px; margin: 16px 0; }
+.fs-panel.thread-list { padding: 18px; }
+.thread-tile { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 18px; color: var(--fs-text); text-align: left; }
+.thread-tile small { grid-column: 1 / -1; }
+.thread-tile:hover { border-color: var(--fs-primary, #5147e8); }
+.thread-back { margin-bottom: 12px; }
+.guest-app .thread-tile { padding: 16px 18px; border: 1px solid var(--fs-border); background: var(--fs-surface); color: var(--fs-text); }
+.guest-app .thread-tile:hover:not(:disabled) { background: var(--fs-surface-hover); border-color: var(--fs-primary); }
+.thread-tile span, .thread-tile small { color: var(--fs-text-secondary); }

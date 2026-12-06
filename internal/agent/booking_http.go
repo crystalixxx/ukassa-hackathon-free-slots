@@ -143,3 +143,14 @@ func (c BookingClient) GuestSession(ctx context.Context, token string) (platform
 	}
 	return actor, nil
 }
+
+func (c BookingClient) StartThread(ctx context.Context, a platform.Actor, in inventory.StartThread) (inventory.RequestThread, error) {
+	var out inventory.RequestThread
+	err := c.call(ctx, a, http.MethodPost, "/internal/request-threads", in, &out)
+	return out, err
+}
+
+func (c BookingClient) LeaveRequest(ctx context.Context, a platform.Actor, requestID, command string) error {
+	var out struct{ OK bool }
+	return c.call(ctx, a, http.MethodPost, "/internal/waitlist/leave", map[string]string{"command_id": command, "request_id": requestID}, &out)
+}

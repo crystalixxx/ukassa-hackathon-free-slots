@@ -83,7 +83,7 @@ export function ConfirmDialog({
           </div>
 
           <div>
-            <span>Освободится мест</span>
+            <span>{manual ? 'Вернётся мест в FreeSlot' : 'Освободится мест в расписании студии'}</span>
             <strong>{seats}</strong>
           </div>
         </div>

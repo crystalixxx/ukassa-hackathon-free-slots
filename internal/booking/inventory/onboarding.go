@@ -30,6 +30,7 @@ type studioSetup struct {
 	AdminToken       string `json:"admin_token"`
 }
 type StudioProfile struct {
+	PublicPath          string    `json:"public_path"`
 	AcceptsDeposits     bool      `json:"accepts_deposits"`
 	StudioID            string    `json:"studio_id"`
 	Name                string    `json:"name"`
@@ -48,13 +49,15 @@ type initialBooking struct {
 	Seats int    `json:"seats"`
 }
 type initialSession struct {
-	Ref       string           `json:"ref"`
-	ServiceID string           `json:"service_id"`
-	StartsAt  time.Time        `json:"starts_at"`
-	Capacity  int              `json:"capacity"`
-	Price     int64            `json:"price_per_seat_minor"`
-	Deposit   int64            `json:"deposit_per_seat_minor"`
-	Bookings  []initialBooking `json:"bookings"`
+	Ref         string           `json:"ref"`
+	ServiceID   string           `json:"service_id"`
+	StartsAt    time.Time        `json:"starts_at"`
+	StartsLocal string           `json:"starts_local,omitempty"`
+	WeeklyCount int              `json:"weekly_count,omitempty"`
+	Capacity    int              `json:"capacity"`
+	Price       int64            `json:"price_per_seat_minor"`
+	Deposit     int64            `json:"deposit_per_seat_minor"`
+	Bookings    []initialBooking `json:"bookings"`
 }
 type catalog struct {
 	Services []Service        `json:"services"`
@@ -64,6 +67,7 @@ type catalog struct {
 var studioSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 func (i Inventory) registerOnboarding(mux *http.ServeMux, c *js.Compiler) {
+	i.registerPublicEntry(mux, c)
 	const provision = "PUT /internal/studios/{id}"
 	schema := schemaFor(c, provision)
 	mux.HandleFunc(provision, func(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +97,7 @@ func (i Inventory) registerOnboarding(mux *http.ServeMux, c *js.Compiler) {
 		respond(w, profile, err)
 	})
 	registerInput(mux, i, c, "PUT /studio/onboarding", false, i.importCatalog)
+	registerInput(mux, i, c, "POST /studio/schedule", true, i.appendSchedule)
 	registerInput(mux, i, c, "POST /studio/guest-sessions", false, i.issueGuestSession)
 	mux.HandleFunc("GET /studio/onboarding", i.authorized("/studio/onboarding", func(w http.ResponseWriter, r *http.Request, a platform.Actor) {
 		p, err := i.Profile(r.Context(), a.StudioID)
@@ -124,6 +129,7 @@ func (i Inventory) readProfile(ctx context.Context, db profileReader, id string)
   FROM booking.services svc WHERE svc.studio_id=st.id)
  FROM booking.inventory_studios st WHERE st.id=$1`, id).Scan(&p.StudioID, &p.Name, &p.Timezone, &p.PaymentProfileID, &p.Configured, &p.HasUpcomingSessions, &services)
 	if err == nil {
+		p.PublicPath = "/s/" + id
 		err = json.Unmarshal(services, &p.Services)
 	}
 	return p, err
@@ -209,9 +215,10 @@ func (i Inventory) importCatalog(ctx context.Context, tx *sql.Tx, a platform.Act
 	}
 	var same, upcoming bool
 	var now time.Time
+	var zone string
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(onboarding_catalog=$2::jsonb,false),
- EXISTS(SELECT FROM booking.sessions WHERE studio_id=$1 AND service_id IS NOT NULL AND starts_at>statement_timestamp()), statement_timestamp()
- FROM booking.inventory_studios WHERE id=$1`, a.StudioID, string(body)).Scan(&same, &upcoming, &now)
+ EXISTS(SELECT FROM booking.sessions WHERE studio_id=$1 AND service_id IS NOT NULL AND starts_at>statement_timestamp()), statement_timestamp(), timezone
+ FROM booking.inventory_studios WHERE id=$1`, a.StudioID, string(body)).Scan(&same, &upcoming, &now, &zone)
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +227,10 @@ func (i Inventory) importCatalog(ctx context.Context, tx *sql.Tx, a platform.Act
 	}
 	if upcoming {
 		return nil, ErrCommandConflict
+	}
+	in.Sessions, err = expandSchedule(in.Sessions, zone)
+	if err != nil {
+		return nil, err
 	}
 	hasFuture := false
 	for _, s := range in.Sessions {
@@ -231,54 +242,63 @@ func (i Inventory) importCatalog(ctx context.Context, tx *sql.Tx, a platform.Act
 	if !hasFuture {
 		return nil, inputError("В расписании нужно хотя бы одно предстоящее занятие. Проверьте даты и часовой пояс.")
 	}
-	for _, s := range in.Services {
-		var name string
-		err := tx.QueryRowContext(ctx, "SELECT COALESCE(display_name,id) FROM booking.services WHERE studio_id=$1 AND id=$2", a.StudioID, s.ServiceID).Scan(&name)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if _, err := tx.ExecContext(ctx, "INSERT INTO booking.services(studio_id,id,display_name) VALUES($1,$2,$3)", a.StudioID, s.ServiceID, s.Name); err != nil {
-				return nil, err
-			}
-		case err != nil:
-			return nil, err
-		case name != s.Name:
-			return nil, inputError(fmt.Sprintf("Идентификатор %s уже у услуги «%s». Для новой услуги укажите другой идентификатор.", s.ServiceID, name))
-		}
-	}
-	for _, s := range in.Sessions {
-		id := a.StudioID + "." + s.Ref
-		var previous time.Time
-		err := tx.QueryRowContext(ctx, "SELECT starts_at FROM booking.sessions WHERE id=$1 AND studio_id=$2", id, a.StudioID).Scan(&previous)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			// This source reference has never been used.
-		case err != nil:
-			return nil, err
-		case s.StartsAt.Equal(previous):
-			// A repeated historical row must retain its cancellations and quota.
-			continue
-		case !s.StartsAt.After(now):
-			return nil, inputError("Для нового занятия в прошлом нужен отдельный идентификатор.")
-		default:
-			// The studio reused a historical reference for a new date. Keep the
-			// original session ID and its paid, manual and imported bookings intact.
-			id = a.StudioID + "." + rand.Text()
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO booking.sessions(id,studio_id,service_id,starts_at,capacity,price_per_seat,deposit_per_seat)
- VALUES($1,$2,$3,$4,$5,$6,$7)`, id, a.StudioID, s.ServiceID, s.StartsAt, s.Capacity, s.Price, s.Deposit)
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range s.Bookings {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO booking.original_bookings(id,session_id,seats) VALUES($1,$2,$3)", id+"."+b.Ref, id, b.Seats); err != nil {
-				return nil, err
-			}
-		}
+	if err := writeCatalog(ctx, tx, a.StudioID, in, now, false); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE booking.inventory_studios SET onboarding_catalog=$2 WHERE id=$1", a.StudioID, string(body)); err != nil {
 		return nil, err
 	}
 	return i.readProfile(ctx, tx, a.StudioID)
+}
+
+func writeCatalog(ctx context.Context, tx *sql.Tx, studio string, in catalog, now time.Time, appendOnly bool) error {
+	for _, s := range in.Services {
+		var name string
+		err := tx.QueryRowContext(ctx, "SELECT COALESCE(display_name,id) FROM booking.services WHERE studio_id=$1 AND id=$2", studio, s.ServiceID).Scan(&name)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if _, err := tx.ExecContext(ctx, "INSERT INTO booking.services(studio_id,id,display_name) VALUES($1,$2,$3)", studio, s.ServiceID, s.Name); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case name != s.Name:
+			return inputError(fmt.Sprintf("Идентификатор %s уже у услуги «%s». Для новой услуги укажите другой идентификатор.", s.ServiceID, name))
+		}
+	}
+	for _, s := range in.Sessions {
+		id := studio + "." + s.Ref
+		var previous time.Time
+		err := tx.QueryRowContext(ctx, "SELECT starts_at FROM booking.sessions WHERE id=$1 AND studio_id=$2", id, studio).Scan(&previous)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// This source reference has never been used.
+		case err != nil:
+			return err
+		case appendOnly:
+			return ErrCommandConflict
+		case s.StartsAt.Equal(previous):
+			// A repeated historical row must retain its cancellations and quota.
+			continue
+		case !s.StartsAt.After(now):
+			return inputError("Для нового занятия в прошлом нужен отдельный идентификатор.")
+		default:
+			// The studio reused a historical reference for a new date. Keep the
+			// original session ID and its paid, manual and imported bookings intact.
+			id = studio + "." + rand.Text()
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO booking.sessions(id,studio_id,service_id,starts_at,capacity,price_per_seat,deposit_per_seat)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`, id, studio, s.ServiceID, s.StartsAt, s.Capacity, s.Price, s.Deposit)
+		if err != nil {
+			return err
+		}
+		for _, b := range s.Bookings {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO booking.original_bookings(id,session_id,seats) VALUES($1,$2,$3)", id+"."+b.Ref, id, b.Seats); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type guestInvitation struct {

@@ -12,7 +12,8 @@ import (
 
 var errAlreadyWaiting = errors.New("guest has an editable request")
 
-type offerState struct {
+type OfferState struct {
+	ServiceID string `json:"service_id"`
 	OfferID   string `json:"offer_id"`
 	RequestID string `json:"request_id"`
 	Status    string `json:"status"`
@@ -20,14 +21,18 @@ type offerState struct {
 }
 
 type guestWaitlist struct {
-	CanLeave bool          `json:"can_leave"`
-	Services []Service     `json:"services"`
-	Requests []WaitRequest `json:"requests"`
-	Offers   []offerState  `json:"offer_states"`
-	Timezone string        `json:"timezone"`
+	Threads  []RequestThread `json:"threads"`
+	CanLeave bool            `json:"can_leave"`
+	Services []Service       `json:"services"`
+	Requests []WaitRequest   `json:"requests"`
+	Offers   []OfferState    `json:"offer_states"`
+	Timezone string          `json:"timezone"`
 }
 
 func (i Inventory) registerGuestWaitlist(mux *http.ServeMux, c *js.Compiler) {
+	for _, path := range []string{"/guest", "/internal"} {
+		registerInput(mux, i, c, "POST "+path+"/request-threads", true, i.startThread)
+	}
 	registerInput(mux, i, c, "POST /guest/wait-requests", true, i.createGuestRequest)
 	registerInput(mux, i, c, "PATCH /guest/wait-requests/{id}", true, i.saveRequest)
 	registerInput(mux, i, c, "POST /guest/waitlist/leave", true, i.leaveWaitlist)
@@ -50,62 +55,72 @@ func (i Inventory) readGuestWaitlist(ctx context.Context, a platform.Actor) (gue
 	if err != nil {
 		return result, err
 	}
-	result = guestWaitlist{CanLeave: len(data.Requests) > 0, Requests: data.Requests, Services: data.Services, Timezone: data.Timezone, Offers: []offerState{}}
-	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.request_id,COALESCE(o.booking_id,''),r.left_at IS NULL,
+	result = guestWaitlist{CanLeave: len(data.Requests) > 0, Requests: data.Requests, Services: data.Services, Timezone: data.Timezone, Offers: []OfferState{}}
+	result.Threads, err = requestThreads(ctx, tx, a)
+	if err == nil {
+		result.Offers, err = i.offerStates(ctx, tx, a, data.AcceptsDeposits)
+	}
+	if err != nil {
+		return result, err
+	}
+	for _, o := range result.Offers {
+		if o.Status == "held" {
+			result.CanLeave = true
+		}
+	}
+	return result, tx.Commit()
+}
+func (i Inventory) offerStates(ctx context.Context, tx *sql.Tx, a platform.Actor, deposits bool) ([]OfferState, error) {
+	list := []OfferState{}
+	rows, err := tx.QueryContext(ctx, `SELECT o.service_id,o.id,o.request_id,COALESCE(o.booking_id,''),
   CASE WHEN r.left_at IS NOT NULL AND o.status IN ('stale','open') THEN 'left'
        WHEN o.status IN ('open','stale') AND o.deposit_minor>0 AND NOT $3 THEN 'payment_unavailable'
        WHEN o.status='open' AND o.valid_until<=statement_timestamp() THEN 'expired'
        WHEN o.status='open' AND `+changedTerms+` THEN 'stale'
        ELSE o.status END
  FROM booking.offers o JOIN booking.wait_requests r ON r.id=o.request_id JOIN booking.sessions s ON s.id=o.session_id
- WHERE r.studio_id=$1 AND r.guest_id=$2 ORDER BY r.queue_position,o.id`, a.StudioID, a.GuestID, data.AcceptsDeposits)
+ WHERE r.studio_id=$1 AND r.guest_id=$2 ORDER BY r.queue_position,o.id`, a.StudioID, a.GuestID, deposits)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var offer offerState
-		var subscribed bool
-		if err := rows.Scan(&offer.OfferID, &offer.RequestID, &offer.BookingID, &subscribed, &offer.Status); err != nil {
-			return result, err
+		var o OfferState
+		if err := rows.Scan(&o.ServiceID, &o.OfferID, &o.RequestID, &o.BookingID, &o.Status); err != nil {
+			return nil, err
 		}
-		result.CanLeave = result.CanLeave || (subscribed && offer.Status == "held")
-		result.Offers = append(result.Offers, offer)
+		list = append(list, o)
 	}
-	if err := rows.Err(); err != nil {
-		return result, err
-	}
-	return result, tx.Commit()
+	return list, rows.Err()
 }
 
 // The self-service form edits an existing request. Reopening it in another tab
 // while an earlier creation is still in flight cannot add a second queue entry.
 func (i Inventory) createGuestRequest(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, input changeRequest) (any, error) {
-	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM booking.wait_requests r
- WHERE r.studio_id=$1 AND r.guest_id=$2 AND r.left_at IS NULL AND NOT EXISTS
- (SELECT FROM booking.offers o WHERE o.request_id=r.id AND o.status IN ('held','confirmed')))`, a.StudioID, a.GuestID).Scan(&exists)
-	if err != nil {
-		return nil, err
-	}
-	if exists {
-		return nil, errAlreadyWaiting
+	if input.ThreadID == "" {
+		if err := checkEditableActivity(ctx, tx, a, input.Preferences.ServiceID); err != nil {
+			return nil, err
+		}
 	}
 	return i.saveRequest(ctx, tx, a, id, input)
 }
 
 type leaveCommand struct {
+	RequestID string `json:"request_id,omitempty"`
 	CommandID string `json:"command_id"`
 }
 
-func (i Inventory) leaveWaitlist(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, _ leaveCommand) (any, error) {
+func (i Inventory) leaveWaitlist(ctx context.Context, tx *sql.Tx, a platform.Actor, _ string, in leaveCommand) (any, error) {
 	// Mark all current requests, including held ones, so expiring a reserve
 	// cannot re-enrol a guest who has left. Existing bookings keep their status.
-	if _, err := tx.ExecContext(ctx, "UPDATE booking.wait_requests SET left_at=now(),version=version+1 WHERE studio_id=$1 AND guest_id=$2 AND left_at IS NULL", a.StudioID, a.GuestID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE booking.wait_requests SET left_at=now(),version=version+1 WHERE studio_id=$1 AND guest_id=$2 AND left_at IS NULL AND ($3='' OR id=$3)", a.StudioID, a.GuestID, in.RequestID); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE booking.offers o SET status='stale' FROM booking.wait_requests r
- WHERE r.id=o.request_id AND r.studio_id=$1 AND r.guest_id=$2 AND o.status='open'`, a.StudioID, a.GuestID); err != nil {
+ WHERE r.id=o.request_id AND r.studio_id=$1 AND r.guest_id=$2 AND o.status='open' AND ($3='' OR r.id=$3)`, a.StudioID, a.GuestID, in.RequestID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE booking.request_drafts SET closed=true WHERE studio_id=$1 AND guest_id=$2 AND ($3='' OR id=$3)", a.StudioID, a.GuestID, in.RequestID); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"ok": true}, i.matchStudio(ctx, tx, a.StudioID)

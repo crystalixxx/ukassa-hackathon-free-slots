@@ -10,8 +10,11 @@ import (
 )
 
 // A read-only turn for developing the Booking integration before the LLM is connected.
-func offerReplies(ctx context.Context, tools BookingTools, actor platform.Actor) []Msg {
+func offerReplies(ctx context.Context, tools BookingTools, actor platform.Actor, thread string) []Msg {
 	result, err := tools.GuestContext(ctx, actor)
+	if thread != "" {
+		result, _, _ = result.forThread(thread)
+	}
 	text := "Сейчас нет активных предложений."
 	if err != nil {
 		text = "Не удалось загрузить предложения. Попробуйте позже."
