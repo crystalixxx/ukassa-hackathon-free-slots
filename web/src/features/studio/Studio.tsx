@@ -22,6 +22,12 @@ import { Onboarding } from './pages/Onboarding'
 
 import './studio.css'
 
+function pageFromUrl(): StudioPage | undefined {
+  const page = new URLSearchParams(window.location.search).get('page')
+  return page === 'overview' || page === 'schedule' || page === 'waitlist' || page === 'onboarding'
+    ? page : undefined
+}
+
 export function Studio() {
   const [schedule, setSchedule] = useState<ScheduleData>()
   const [reviews, setReviews] = useState<PaymentReview[]>([])
@@ -31,8 +37,23 @@ export function Studio() {
   const [requests, setRequests] = useState<WaitlistRow[]>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [selectedPage, setPage] = useState<StudioPage>()
+  const [selectedPage, setPage] = useState<StudioPage | undefined>(pageFromUrl)
   const page = selectedPage ?? (profile?.has_upcoming_sessions === false ? 'onboarding' : 'overview')
+
+  function navigate(next: StudioPage) {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('page') !== next) {
+      url.searchParams.set('page', next)
+      window.history.pushState(window.history.state, '', url)
+    }
+    setPage(next)
+  }
+
+  useEffect(() => {
+    const restore = () => setPage(pageFromUrl())
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [])
 
   const commands = useRef(new Map<string, string>())
   const pendingRequest = useRef<Promise<void> | null>(null)
@@ -144,7 +165,7 @@ export function Studio() {
         page={page}
         studioName={profile?.name}
         guestChatAvailable={Boolean(profile && profile.studio_id === guestStudio)}
-        onNavigate={setPage}
+        onNavigate={navigate}
       />
 
       <div className="fs-main">
@@ -174,7 +195,7 @@ export function Studio() {
               results={results}
               timezone={profile?.timezone}
               schedule={schedule}
-              onOpenSchedule={() => setPage('schedule')}
+              onOpenSchedule={() => navigate('schedule')}
             />
           )}
 
@@ -192,7 +213,7 @@ export function Studio() {
 
           {page === 'waitlist' && <Waitlist requests={requests} />}
           {page === 'onboarding' && <Onboarding profile={profile} onImported={(next) => {
-            setPage('onboarding')
+            navigate('onboarding')
             setProfile(next)
             void refresh()
           }} />}
