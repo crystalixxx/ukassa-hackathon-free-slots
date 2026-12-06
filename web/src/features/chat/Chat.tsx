@@ -1,6 +1,6 @@
 import { randomId } from '../../api/randomId'
 import { useGuest } from '../../api/guestContext'
-import { useLayoutEffect, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from 'react'
 import { checked, problem, date, money, type Message } from '../../api/client'
 import type { components } from '../../api/schema'
 import { CheckoutCard } from '../checkout/CheckoutCard'
@@ -107,16 +107,16 @@ export function Chat({ studioName }: { timezone?: string; studioName?: string })
         </button>
       )}
       <div className="fs-page-heading">
-        <h1>
+        <h1 className="guest-studio-title">
           {selected === 'archive'
             ? 'Прежняя переписка'
             : thread
               ? serviceName(thread.service_id)
               : selected
                 ? 'Заявка'
-                : 'Мои заявки'}
+                : studioName || 'Студия'}
         </h1>
-        {studioName && <p>{studioName}</p>}
+        {selected && studioName && <p>{studioName}</p>}
       </div>
       {error && (
         <p role="alert" className="error">
@@ -125,12 +125,7 @@ export function Chat({ studioName }: { timezone?: string; studioName?: string })
       )}
       {!queue && <p>Загружаем заявки…</p>}
       {queue && !selected && (
-        <>
-          {queue.services.length > 0 ? (
-            <NewRequest available={chatAvailable} open={open} />
-          ) : (
-            <p>Студия ещё не добавила занятия.</p>
-          )}
+        <NewRequest available={chatAvailable} open={open} count={queue.threads.length} hasServices={queue.services.length > 0}>
           <div className="thread-list">
             {queue.threads.map((t) => {
               const req = queue.requests.find((r) => r.request_id === t.request_id)
@@ -140,7 +135,7 @@ export function Chat({ studioName }: { timezone?: string; studioName?: string })
               return (
                 <button
                   key={t.request_id}
-                  className="fs-panel thread-tile"
+                  className="thread-tile"
                   onClick={() => open(t.request_id)}
                 >
                   <strong>{serviceName(t.service_id)}</strong>
@@ -154,13 +149,14 @@ export function Chat({ studioName }: { timezone?: string; studioName?: string })
                 </button>
               )
             })}
+            {!queue.threads.length && <p>Заявок пока нет.</p>}
           </div>
           {archive && (
             <button className="decline" onClick={() => open('archive')}>
               Прежняя переписка
             </button>
           )}
-        </>
+        </NewRequest>
       )}
       {queue && selected && (thread || selected === 'archive') && (
         <Conversation
@@ -181,22 +177,59 @@ export function Chat({ studioName }: { timezone?: string; studioName?: string })
   )
 }
 
-function NewRequest({
-  available,
-  open,
-}: {
-  available?: boolean
-  open: (id: string, manual?: boolean) => void
+function ChatHeader({ available, readError }: { available?: boolean; readError?: string }) {
+  return (
+    <header className="guest-panel-heading">
+      <span className="guest-chat-avatar"><Logo size={26} /></span>
+      <h2>Чат со студией</h2>
+      <span className={'guest-chat-status' + (available && !readError ? ' online' : '')}>
+        <i />{readError ? 'Нет связи' : available === true ? 'Чат доступен' : available === false ? 'Чат недоступен' : 'Подключение…'}
+      </span>
+    </header>
+  )
+}
+
+function MessageComposer({ id, text, busy, onChange, onSend }: {
+  id: string
+  text: string
+  busy: boolean
+  onChange: (text: string) => void
+  onSend: () => void
 }) {
-  const guest = useGuest()
-  const [text, setText] = useState('')
   const composer = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const field = composer.current
     if (!field) return
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + (field.offsetHeight - field.clientHeight) + 'px'
-  }, [text, available])
+  }, [text])
+  return (
+    <form className="guest-compose" onSubmit={(event) => { event.preventDefault(); onSend() }}>
+      <div className="guest-compose-input">
+        <textarea ref={composer} id={id} aria-label="Ваше сообщение" rows={2} placeholder="Напишите сообщение…"
+          value={text} disabled={busy} onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            event.currentTarget.form?.requestSubmit()
+          }} />
+        <button type="submit" disabled={!text.trim() || busy} aria-label={busy ? 'Отправляем…' : 'Отправить'} title="Отправить">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M22 2 7 17M22 2l-5 20-5-10L2 7l20-5Z" /></svg>
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function NewRequest({ available, open, count, hasServices, children }: {
+  available?: boolean
+  open: (id: string, manual?: boolean) => void
+  count: number
+  hasServices: boolean
+  children: ReactNode
+}) {
+  const guest = useGuest()
+  const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const startKey = useRef('')
@@ -241,51 +274,35 @@ function NewRequest({
   }
 
   return (
-    <form
-      className="fs-panel compose"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void start(false)
-      }}
-    >
-      {available !== false && (
-        <>
-          <label htmlFor="new-request">На какое занятие хотите попасть?</label>
-          <textarea
-            id="new-request"
-            ref={composer}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-              event.preventDefault()
-              event.currentTarget.form?.requestSubmit()
-            }}
-            rows={2}
-            placeholder="Например, хотим вдвоём в пятницу после семи…"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            disabled={busy}
-          />
-        </>
-      )}
-      <div className="offer-actions">
-        {available !== false && (
-          <button disabled={busy || !text.trim()}>{busy ? 'Отправляем…' : 'Отправить'}</button>
+    <div className={'guest-layout guest-entry' + (available === false || !hasServices ? ' guest-entry-form' : '')}>
+      <aside className="fs-panel guest-requests-panel">
+        <header className="guest-panel-heading"><h2>Мои заявки</h2><span>{count}</span></header>
+        <div className="guest-queue">
+          {children}
+          {hasServices && <button type="button" className="decline" disabled={busy} onClick={() => void start(true)}>Заполнить форму</button>}
+        </div>
+      </aside>
+      <div className="fs-panel guest-chat-panel">
+        <ChatHeader available={available} />
+        <div className="guest-history-wrap">
+          <div className="guest-history-content">
+            <div className="guest-empty-chat">
+              {hasServices ? (
+                <>
+                  <h3>{available === false ? 'Чат сейчас недоступен' : 'Когда вам удобно?'}</h3>
+                  <p>{available === false ? 'Заполните форму заявки, пока чат недоступен.' : 'Напишите, на какое занятие хотите прийти, сколько будет гостей и какой у вас бюджет.'}</p>
+                </>
+              ) : <p>Студия ещё не добавила занятия.</p>}
+            </div>
+            {busy && <p role="status">Открываем заявку…</p>}
+          </div>
+        </div>
+        {hasServices && available !== false && (
+          <MessageComposer id="new-request" text={text} busy={busy} onChange={setText} onSend={() => void start(false)} />
         )}
-        <button
-          type="button"
-          className={available !== false ? 'decline' : undefined}
-          disabled={busy}
-          onClick={() => void start(true)}
-        >
-          Заполнить форму
-        </button>
+        {error && <p className="error" role="alert">{error}</p>}
       </div>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
+    </div>
   )
 }
 
@@ -313,14 +330,6 @@ function Conversation({
   const [readError, setReadError] = useState('')
   const [reload, setReload] = useState(0)
   const statusesByOffer = new Map(queue.offer_states.map((o) => [o.offer_id, o]))
-  const composer = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const field = composer.current
-    if (!field) return
-    field.style.height = 'auto'
-    field.style.height = field.scrollHeight + (field.offsetHeight - field.clientHeight) + 'px'
-  }, [draft, available])
-
   const [notice, setNotice] = useState<Message>()
   const [loading, setLoading] = useState(true)
   const history = useRef<HTMLDivElement>(null)
@@ -457,10 +466,6 @@ function Conversation({
       setBusy(false)
     }
   }
-  function submit(e: FormEvent) {
-    e.preventDefault()
-    void send(draft)
-  }
   const lastText = messages.filter((m) => m.role === 'agent').at(-1)?.message_id
   // Keep the entire conversation, but render one live checkout per offer/booking.
   // The key stays tied to the offer when a booking is accepted and events arrive.
@@ -571,13 +576,7 @@ function Conversation({
           </> : <p className="guest-aside-empty">Здесь сохранены сообщения из прежнего общего чата.</p>}
         </aside>
         <div className="fs-panel guest-chat-panel">
-          <header className="guest-panel-heading">
-            <span className="guest-chat-avatar"><Logo size={26} /></span>
-            <h2>Чат со студией</h2>
-            <span className={'guest-chat-status' + (available && !readError ? ' online' : '')}>
-              <i />{readError ? 'Нет связи' : available === true ? 'Чат доступен' : available === false ? 'Чат недоступен' : 'Подключение…'}
-            </span>
-          </header>
+          <ChatHeader available={available} readError={readError} />
           <div className="guest-history-wrap">
             <div className="guest-history" ref={history} role="log" tabIndex={0} aria-label="История переписки"
               onScroll={e => {
@@ -615,16 +614,9 @@ function Conversation({
           </aside>}
           {readError && <p className="error" role="alert">{readError}</p>}
           {thread && available === false && <p className="guest-chat-unavailable">Чат сейчас недоступен. Оставить заявку можно через форму заявок, а забронировать место — через карточку предложения.</p>}
-          {thread && thread.status !== 'closed' && available === true && <form className="guest-compose" onSubmit={submit}>
-            <div className="guest-compose-input">
-              <textarea ref={composer} id="draft" aria-label="Ваше сообщение" rows={2} placeholder="Напишите сообщение…" value={draft} disabled={busy}
-                onChange={e => setDraft(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }} />
-              <button type="submit" disabled={!draft.trim() || busy} aria-label={busy ? 'Отправляем…' : 'Отправить'} title="Отправить">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M22 2 7 17M22 2l-5 20-5-10L2 7l20-5Z" /></svg>
-              </button>
-            </div>
-          </form>}
+          {thread && thread.status !== 'closed' && available === true && (
+            <MessageComposer id="draft" text={draft} busy={busy} onChange={setDraft} onSend={() => void send(draft)} />
+          )}
           {error && <p className="error" role="alert">{error}</p>}
         </div>
       </div>
