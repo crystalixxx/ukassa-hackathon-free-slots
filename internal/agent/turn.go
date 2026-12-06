@@ -37,6 +37,8 @@ func (list *windowList) UnmarshalJSON(raw []byte) error {
 }
 
 type turnState struct {
+	GuestName      string           `json:"guest_name,omitempty"`
+	GuestPhone     string           `json:"guest_phone,omitempty"`
 	Draft          draft            `json:"draft"`
 	RequestID      string           `json:"request_id,omitempty"`
 	RequestVersion int              `json:"request_version,omitempty"`
@@ -52,9 +54,9 @@ func (s turnState) editableDraft(requests []WaitRequest) turnState {
 		if req.RequestID == s.RequestID && (s.RequestVersion == req.Version || req.Version == 0) {
 			return s
 		}
-		if req.RequestID == s.RequestID || (s.RequestID == "" && len(requests) == 1) {
+		if req.RequestID == s.RequestID || len(requests) == 1 {
 			p := req.Preferences
-			return turnState{RequestID: req.RequestID, RequestVersion: req.Version, Offer: s.Offer, Options: s.Options, Draft: draft{
+			return turnState{GuestName: s.GuestName, GuestPhone: s.GuestPhone, RequestID: req.RequestID, RequestVersion: req.Version, Offer: s.Offer, Options: s.Options, Draft: draft{
 				ServiceID: p.ServiceID, GroupSize: p.GroupSize, BudgetMinor: p.BudgetTotalMinor, BudgetScope: "total", Windows: p.Windows,
 			}}
 		}
@@ -62,7 +64,7 @@ func (s turnState) editableDraft(requests []WaitRequest) turnState {
 	if s.RequestID == "" {
 		return s
 	}
-	return turnState{}
+	return turnState{GuestName: s.GuestName, GuestPhone: s.GuestPhone}
 }
 
 type decision struct {
@@ -73,6 +75,9 @@ type decision struct {
 	BudgetTotalMinor int64  `json:"budget_total_minor"`
 	Option           int    `json:"option"`
 	OfferID          string `json:"offer_id"`
+	SearchTime       string `json:"search_time"`
+	AnyTime          bool   `json:"any_time"`
+	KeepOriginalTime bool   `json:"keep_original_time"`
 }
 
 func validWindows(windows []Window) bool {
@@ -80,6 +85,12 @@ func validWindows(windows []Window) bool {
 		return false
 	}
 	for _, window := range windows {
+		if window.LocalDate != "" {
+			day, err := time.Parse(time.DateOnly, window.LocalDate)
+			if err != nil || len(window.Weekdays) != 1 || window.Weekdays[0] != (int(day.Weekday())+6)%7+1 {
+				return false
+			}
+		}
 		if len(window.Weekdays) == 0 || len(window.Weekdays) > 7 {
 			return false
 		}
@@ -95,15 +106,31 @@ func validWindows(windows []Window) bool {
 	return true
 }
 
+func validPendingWindows(windows []Window) bool {
+	if len(windows) == 0 {
+		return false
+	}
+	withTime := append([]Window(nil), windows...)
+	for i := range withTime {
+		if withTime[i].EarliestLocal == "" {
+			withTime[i].EarliestLocal = "00:00"
+		}
+	}
+	return validWindows(withTime)
+}
+
 func draftQuestion(d draft) (string, string) {
 	switch {
 	case d.ServiceID == "":
 		return "service_id", "Какое занятие вас интересует?"
 	case d.GroupSize == 0:
 		return "group_size", "Сколько будет гостей?"
-	case len(d.Windows) == 0:
+	case !validWindows(d.Windows):
+		if validPendingWindows(d.Windows) {
+			return "windows", "С какого времени вам удобно прийти? Если время любое, так и напишите."
+		}
 		return "windows", "Какие дни и время вам подходят?"
-	case d.BudgetMinor == 0:
+	case d.BudgetMinor == 0 && d.BudgetScope == "":
 		return "budget_minor", "На какой бюджет рассчитываете?"
 	case d.BudgetScope == "":
 		return "budget_scope", "Это бюджет за всю компанию или на одного человека?"
@@ -127,6 +154,11 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 	switch result.Action {
 	case "draft":
 		patch := result.Patch
+		for i := range patch.Windows {
+			if patch.Windows[i].EarliestLocal == "00:00" && !result.AnyTime {
+				patch.Windows[i].EarliestLocal = ""
+			}
+		}
 		if patch.ServiceID != "" {
 			for _, service := range guest.Services {
 				if service.ServiceID == patch.ServiceID {
@@ -138,7 +170,7 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		if patch.GroupSize > 0 && patch.GroupSize <= 100 {
 			state.Draft.GroupSize = patch.GroupSize
 		}
-		if validWindows(patch.Windows) {
+		if validWindows(patch.Windows) || validPendingWindows(patch.Windows) {
 			state.Draft.Windows = patch.Windows
 		}
 		if patch.BudgetMinor > 0 && patch.BudgetMinor <= 1_000_000_000 {
@@ -149,6 +181,9 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		}
 		if patch.BudgetScope == "total" || patch.BudgetScope == "per_person" {
 			state.Draft.BudgetScope = patch.BudgetScope
+		}
+		if state.Draft.GroupSize == 1 && state.Draft.BudgetMinor > 0 && state.Draft.BudgetScope == "" {
+			state.Draft.BudgetScope = "total"
 		}
 		state.Awaiting, reply.Text = draftQuestion(state.Draft)
 		if state.Awaiting != "" {
@@ -161,6 +196,16 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 		}
 		p := Preferences{ServiceID: d.ServiceID, GroupSize: d.GroupSize, BudgetTotalMinor: total, Windows: d.Windows}
 		if state.RequestID == "" {
+			switch {
+			case state.GuestName == "":
+				state.Awaiting = "guest_name"
+				reply.Text = "Как к вам обращаться?"
+				return reply, nil
+			case state.GuestPhone == "":
+				state.Awaiting = "guest_phone"
+				reply.Text = "Укажите номер телефона для связи по заявке."
+				return reply, nil
+			}
 			req, err := h.tools.CreateWaitRequest(ctx, a, CreateWaitRequest{CommandID: id, Preferences: p})
 			if err != nil {
 				return reply, err
@@ -192,12 +237,27 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 			reply.Text = "Для поиска альтернативы нужно одно действующее предложение."
 			break
 		}
-		if !validWindows([]Window{result.Window}) {
-			reply.Text = "В какой день и после какого времени поискать?"
+		window := result.Window
+		window.EarliestLocal = ""
+		if result.SearchTime != "" {
+			if result.SearchTime != "00:00" || result.AnyTime {
+				window.EarliestLocal = result.SearchTime
+			}
+		} else if result.KeepOriginalTime {
+			for i, original := range state.Draft.Windows {
+				if i > 0 && window.EarliestLocal != original.EarliestLocal {
+					reply.Text = "Какое из указанных в заявке ограничений по времени сохранить?"
+					return reply, nil
+				}
+				window.EarliestLocal = original.EarliestLocal
+			}
+		}
+		if !validWindows([]Window{window}) {
+			reply.Text = "На какой день и с какого времени поискать? Если время любое, так и напишите."
 			break
 		}
 		options, err := h.tools.SearchAlternatives(ctx, a, SearchAlternatives{
-			OfferID: quote.OfferID, GroupSize: quote.Seats, Window: result.Window,
+			OfferID: quote.OfferID, GroupSize: quote.Seats, Window: window,
 		})
 		if isUnavailableChoice(err) {
 			state.Offer, state.Options = nil, nil

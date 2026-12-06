@@ -364,3 +364,45 @@ button {
   .guest-app .fs-header a { font-size: 11px; }
   .guest-app .fs-header .guest-brand { font-size: 13px; }
 }
+
+.chat-notice {
+  position: fixed;
+  z-index: 10;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 12px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  background: var(--fs-surface);
+  box-shadow: var(--fs-shadow-md);
+}
+
+.chat-notice [role="status"] {
+  font-weight: 600;
+}
+
+.chat-notice button {
+  padding: 6px 9px;
+  border-radius: var(--fs-radius-sm);
+}
+
+
+/* Notifications belong to the chat panel, not the page viewport. */
+.guest-chat-panel .chat-notice {
+  position: static;
+  flex-shrink: 0;
+  width: auto;
+  max-width: none;
+  margin: 0 13px 8px;
+  padding: 8px 10px;
+  box-shadow: none;
+  font-size: 12px;
+}
+.guest-chat-panel .chat-notice [role="status"] { flex: 1; }
+.guest-app .guest-compose textarea { overflow-y: auto; }

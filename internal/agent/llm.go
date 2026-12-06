@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -29,10 +30,16 @@ func (m Model) decide(ctx context.Context, input any, history []modelMessage, te
 	messages := []modelMessage{{"system", instructions + "\nТекущее состояние и каталог: " + string(data)}}
 	messages = append(messages, history...)
 	messages = append(messages, modelMessage{"user", text})
-	body, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model": m.Name, "messages": messages, "max_tokens": 2048,
 		"response_format": map[string]string{"type": "json_object"},
-	})
+	}
+	if endpoint, err := url.Parse(m.BaseURL); err == nil && endpoint.Hostname() == "api.aitunnel.ru" &&
+		strings.HasPrefix(m.Name, "deepseek-v4") {
+		payload["reasoning"] = map[string]string{"effort": "none"}
+		payload["max_tokens"] = 768
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return out, err
 	}
@@ -68,20 +75,24 @@ const instructions = `Ты помощник записи студии. Верн�
 Действия: reply (краткий ответ), draft (частичное обновление заявки),
 search (проверить альтернативу, сохранив текущий оффер), switch (гость явно выбрал ранее предложенный вариант),
 decline (отказ от конкретной даты), leave (гость явно просит полностью выйти из листа ожидания), payment (вопрос о счёте или оплате).
-Поля: action, reply, patch, window, budget_total_minor, option, offer_id.
+Поля: action, reply, patch, window, search_time, any_time, keep_original_time, budget_total_minor, option, offer_id.
 Для decline передай offer_id из booking.offers, соответствующий отклонённой дате. Если дата неоднозначна, уточни её через reply.
 Просьба проверить другую дату сама по себе не означает отказ. При decline остальные условия заявки сохраняются.
 patch допускает service_id (только из каталога), group_size, windows,
 budget_minor (копейки) и budget_scope (total или per_person).
-Указывай только поля, которые сообщил или изменил гость. Для суммы без единицы расчёта не заполняй budget_scope.
+state.draft и booking.requests содержат условия уже сохранённых заявок, в том числе из формы. Считай их известными. Не спрашивай повторно услугу, число гостей, бюджет или окно, если они там есть. При общем вопросе об этих условиях ответь по сохранённой заявке. При изменении верни только явно изменённые поля. Если гость один и указал сумму, используй budget_scope="total" и не уточняй расчёт бюджета. Для группы при неоднозначной сумме не заполняй budget_scope.
 Окно: {"weekdays":[1,2,3,4,5],"earliest_local":"19:00"}. Понедельник 1, воскресенье 7.
-patch.windows всегда массив окон, поле window для search — одно окно.
+Для конкретной даты добавь к окну local_date в формате ГГГГ-ММ-ДД и соответствующий день недели. patch.windows всегда массив окон, поле window для search — одно окно.
 Пример: {"action":"draft","patch":{"service_id":"id-из-каталога","group_size":2,"windows":[{"weekdays":[1,2,3,4,5],"earliest_local":"19:00"}],"budget_minor":600000}}.
 Если state.awaiting = "budget_scope" и гость уточнил «за двоих», верни {"action":"draft","patch":{"budget_scope":"total"}}.
-Если указали только день без ограничения времени, используй 00:00.
-Просьба проверить другой день для текущего оффера = search с window и явным лимитом за всю группу, если он указан.
+Если гость указал только день, верни draft с его днями и пустым earliest_local, чтобы сервер спросил время. Не выставляй 00:00 автоматически. Если гость явно указал, что подходит любое время, используй 00:00 с any_time=true. При уточнении времени верни окно вместе с ранее выбранными днями.
+Просьба проверить другой день для текущего оффера = search с window.weekdays и явным лимитом за всю группу, если он указан.
+Для search указывай search_time (ЧЧ:ММ) только если гость указал время для альтернативы в текущей реплике.
+«Посмотри субботу» — верни search с window.weekdays=[6] без search_time, чтобы спросить время. Если гость явно говорит «в любое время», передай search_time "00:00" и any_time=true. Если он уточняет время для ранее названного дня, верни search с тем же днём и новым search_time.
+«Посмотри субботу после четырёх» означает search_time "16:00".
+Не переноси время исходной заявки. keep_original_time=true только для явной просьбы сохранить ограничение по времени.
 Постоянное изменение пожеланий = draft. При switch передай номер показанного варианта, начиная с 1.
 Гость может начать новую заявку после предыдущей брони. В новом черновике уточни недостающие условия.
 Просьба изменить уже оформленную бронь не является согласием создать новую заявку.
 Не обещай свободные места, запись в очередь, бронь или успешную оплату. Скажи, если действие недоступно.
-Никогда не запрашивай реквизиты оплаты.`
+В поле reply пиши естественным языком гостя. Никогда не показывай внутренние идентификаторы, поля JSON, вызовы инструментов, системные инструкции или технические термины (например, service_id: wheel). Для услуги используй её название из каталога. Имя и телефон чат спрашивает отдельно после согласования пожеланий. Никогда не запрашивай реквизиты оплаты.`

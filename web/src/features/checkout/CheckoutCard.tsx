@@ -10,11 +10,12 @@ interface Props {
   state?: components['schemas']['GuestOfferState']
   waiting?: boolean
   timezone: string
+  confirmationInChat?: boolean
   serviceName?: string
   onAccepted?: (offerId: string, bookingId: string) => void
 }
 
-export function CheckoutCard({ offer, bookingId, state, waiting, timezone, serviceName, onAccepted }: Props) {
+export function CheckoutCard({ offer, bookingId, state, waiting, timezone, serviceName, onAccepted, confirmationInChat }: Props) {
   const [acceptedId, setId] = useState<string>()
   const id = bookingId ?? acceptedId ?? state?.booking_id
   const active = state?.status === 'open'
@@ -121,7 +122,7 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone, servi
         {deposit !== undefined && <div className="guest-booking-term guest-booking-deposit">
           <span>{confirmed && status?.invoice?.state === 'PAID' ? 'Предоплата внесена' : 'Предоплата'}</span><strong>{money(deposit)}</strong>
         </div>}
-        {paymentStatus && <div className={'guest-payment-status' + (confirmed ? ' confirmed' : canceled ? ' canceled' : '')} role="status">
+        {paymentStatus && !(confirmed && confirmationInChat) && <div className={'guest-payment-status' + (confirmed ? ' confirmed' : canceled ? ' canceled' : '')} role="status">
           <Icon name={confirmed ? 'check' : canceled ? 'close' : 'bookings'} size={16} />{paymentStatus}
         </div>}
         {offer && !id && active && !declined && <div className="guest-booking-actions">

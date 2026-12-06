@@ -6,6 +6,18 @@ import { GuestWaitlist } from './GuestWaitlist'
 import { Logo } from '../studio/components/Logo'
 import { Icon } from '../studio/components/Icon'
 
+const notifications: Partial<Record<Message['kind'], string>> = {
+  offer: 'Освободились места',
+  invoice: 'Счёт на предоплату готов',
+  confirmation: 'Бронь подтверждена',
+}
+
+function historyKey(message: Message) {
+  if (message.offer) return 'offer:' + message.offer.offer_id + ':' + message.offer.version
+  if (message.booking_id && message.kind === 'confirmation') return 'confirmation:' + message.booking_id
+  return 'message:' + message.message_id
+}
+
 export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: string; studioName?: string }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [queue, setQueue] = useState<components['schemas']['GuestWaitlist']>()
@@ -18,6 +30,22 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
   const [loading, setLoading] = useState(true)
   const [readError, setReadError] = useState('')
   const [sendError, setSendError] = useState('')
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const [notice, setNotice] = useState<Message>()
+
+  useLayoutEffect(() => {
+    const field = composer.current
+    if (!field) return
+    field.style.height = 'auto'
+    field.style.height = field.scrollHeight + (field.offsetHeight - field.clientHeight) + 'px'
+  }, [draft, chatAvailable])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(undefined), 10000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
   const retry = useRef<{ id: string; text: string } | null>(null)
   const history = useRef<HTMLDivElement>(null)
   const historyContent = useRef<HTMLDivElement>(null)
@@ -54,6 +82,8 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
   useEffect(() => {
     const controller = new AbortController()
     let after = ''
+    let caughtUp = false
+    const seen = new Set<string>()
     let timer: ReturnType<typeof setTimeout>
     async function poll() {
       try {
@@ -61,11 +91,30 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
           await guest.GET('/guest/messages', {
             params: { query: after ? { after } : {} },
             signal: controller.signal,
+            cache: 'no-store',
           }),
         )
         if (controller.signal.aborted) return
-        if (page.messages.length) setMessages(previous => [...previous, ...page.messages.filter(m => !previous.some(p => p.message_id === m.message_id))])
-        after = page.next_cursor
+        if (page.messages.length) {
+          const fresh = page.messages.filter(message => {
+            const key = historyKey(message)
+            if (seen.has(key)) return false
+            seen.add(key)
+            return true
+          })
+          if (fresh.length) setMessages(previous => {
+            const known = new Set(previous.map(historyKey))
+            const added = fresh.filter(message => !known.has(historyKey(message)))
+            return added.length ? [...previous, ...added] : previous
+          })
+          if (caughtUp) {
+            const newest = [...fresh].reverse().find(message => notifications[message.kind])
+            if (newest) setNotice(newest)
+          }
+        } else {
+          caughtUp = true
+        }
+        after = page.next_cursor || after
         setChatAvailable(page.chat_available)
         setReadError('')
       } catch (e) {
@@ -157,6 +206,7 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
     })
   })
 
+  const confirmations = new Set(messages.filter(m => m.kind === 'confirmation' && m.booking_id).map(m => m.booking_id))
   const items: ReactNode[] = []
   messages.forEach((m, index) => {
     const key = cardKey(m)
@@ -165,7 +215,7 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
       (m.role !== 'guest' && !!m.booking_id && m.text === 'Места зарезервированы.')
     const state = m.offer ? statuses.get(m.offer.offer_id) : undefined
     items.push(event ? (
-      <article key={m.message_id} className="guest-event">
+      <article key={m.message_id} id={'chat-message-' + m.message_id} tabIndex={-1} className="guest-event">
         <span className={'guest-event-icon' + (m.kind === 'invoice' ? ' invoice' : '')}>
           <Icon name={m.kind === 'invoice' ? 'bookings' : 'check'} size={17} />
         </span>
@@ -174,7 +224,7 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
         </div>
       </article>
     ) : (
-      <article key={m.message_id} className={'guest-message' + (m.role === 'guest' ? ' outgoing' : '')}>
+      <article key={m.message_id} id={'chat-message-' + m.message_id} tabIndex={-1} className={'guest-message' + (m.role === 'guest' ? ' outgoing' : '')}>
         {m.role !== 'guest' && <span className="guest-message-logo"><Logo size={24} /></span>}
         <div className="guest-message-content">
           <small>{m.role === 'guest' ? 'Вы' : 'Студия'}</small>
@@ -189,6 +239,7 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
       const offerState = offer ? statuses.get(offer.offer_id) : undefined
       items.push(<CheckoutCard key={key} offer={offer} bookingId={card.bookingId}
         timezone={timezone} state={offerState}
+        confirmationInChat={!!card.bookingId && confirmations.has(card.bookingId)}
         serviceName={offer ? serviceNames[offer.offer_id] : undefined}
         waiting={offer ? queue?.requests.some(r => r.request_id === offerState?.request_id) : false}
         onAccepted={(offerId, bookingId) => {
@@ -234,11 +285,29 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
             </div>
             {away && <button className="guest-scroll-bottom" type="button" aria-label="К последним сообщениям" onClick={scrollBottom}><Icon name="chevronDown" size={20} /></button>}
           </div>
+          {notice && <aside className="chat-notice" aria-label="Уведомление чата">
+            <div role="status">{notifications[notice.kind]}</div>
+            <button type="button" onClick={() => {
+              const key = cardKey(notice)
+              const card = key ? cards.get(key) : undefined
+              const targetId = notice.kind !== 'confirmation' && card ? messages[card.last].message_id : notice.message_id
+              const target = document.getElementById('chat-message-' + targetId)
+              const el = history.current
+              if (target && el) {
+                target.focus({ preventScroll: true })
+                el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top
+                pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+                setAway(!pinned.current)
+              }
+              setNotice(undefined)
+            }}>Показать в чате</button>
+            <button type="button" className="decline" aria-label="Закрыть уведомление" onClick={() => setNotice(undefined)}>×</button>
+          </aside>}
           {readError && <p className="error" role="alert">{readError}</p>}
           {chatAvailable === false && <p className="guest-chat-unavailable">Чат сейчас недоступен. Оставить заявку можно через форму заявок, а забронировать место — через карточку предложения.</p>}
           {chatAvailable === true && <form className="guest-compose" onSubmit={send}>
             <div className="guest-compose-input">
-              <textarea id="draft" aria-label="Ваше сообщение" rows={2} placeholder="Напишите сообщение…" value={draft} disabled={sending}
+              <textarea ref={composer} id="draft" aria-label="Ваше сообщение" rows={2} placeholder="Напишите сообщение…" value={draft} disabled={sending}
                 onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }} />
               <button type="submit" disabled={!draft.trim() || sending} aria-label={sending ? 'Отправляем…' : 'Отправить'} title="Отправить">
