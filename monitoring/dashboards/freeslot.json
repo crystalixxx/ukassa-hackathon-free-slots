@@ -1,8 +1,8 @@
 {
   "uid": "freeslot-demo",
-  "title": "FreeSlot — тестовый прогон",
+  "title": "FreeSlot — Live Monitoring",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": {
     "from": "now-30m",
@@ -33,7 +33,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -71,7 +75,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -109,7 +117,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -147,7 +159,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -185,7 +201,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -223,7 +243,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -261,7 +285,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -299,7 +327,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -315,7 +347,7 @@
     },
     {
       "id": 9,
-      "title": "Заявки в ожидании",
+      "title": "Активные заявки",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -337,7 +369,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -375,7 +411,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -413,7 +453,23 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -429,7 +485,7 @@
     },
     {
       "id": 12,
-      "title": "Доступность сервисов",
+      "title": "Доступно сервисов",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -451,7 +507,23 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 3
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -489,7 +561,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -527,7 +603,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8b7cf6"
+          }
         },
         "overrides": []
       },
@@ -565,7 +645,23 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none"
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
