@@ -18,6 +18,9 @@ func main() {
 	}
 	defer db.Close()
 	mux := platform.Mux(db)
+	if platform.Env("METRICS_ENABLED", "false") == "true" {
+		mux.HandleFunc("GET /metrics/business", platform.Metrics(db, true))
+	}
 	inv := &inventory.Inventory{DB: db}
 	orders := checkout.New(db, inv)
 	if err := orders.EnablePayments(); err != nil {
