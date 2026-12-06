@@ -1,16 +1,16 @@
 /* Guest-facing styles only. Shared studio components retain their original styles. */
-.guest-app {
+.guest-app:has(.guest-chat) {
   background: #f7f8fb;
 }
-.guest-app .fs-header {
+.guest-app > header.fs-header {
   position: sticky;
   padding-inline: max(24px, calc((100% - 1200px) / 2));
 }
-.guest-app .fs-header .guest-brand {
+.guest-app > header.fs-header .guest-brand {
   font-weight: 650;
   letter-spacing: -.35px;
 }
-.guest-app .fs-content {
+.guest-app > main.fs-content {
   max-width: 1248px;
   padding: 28px 24px 12px;
 }
@@ -325,10 +325,10 @@
   .guest-app .guest-chat .guest-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 480px) {
-  .guest-app .fs-header { padding-inline: 14px; height: 56px; gap: 8px; }
-  .guest-app .fs-header .guest-brand { font-size: 13px; gap: 5px; }
-  .guest-app .fs-header a { font-size: 11px; }
-  .guest-app .fs-content { padding: 18px 12px 12px; }
+  .guest-app > header.fs-header { padding-inline: 14px; height: 56px; gap: 8px; }
+  .guest-app > header.fs-header .guest-brand { font-size: 13px; gap: 5px; }
+  .guest-app > header.fs-header a { font-size: 11px; }
+  .guest-app > main.fs-content { padding: 18px 12px 12px; }
   .guest-chat { gap: 14px; }
   .guest-page-intro { align-items: flex-start; flex-wrap: wrap; gap: 9px; }
   .guest-chat .guest-page-intro p { font-size: 13px; }
@@ -350,3 +350,6 @@
 @media (prefers-reduced-motion: reduce) {
   .guest-chat *, .guest-chat *::before, .guest-chat *::after { transition: none !important; }
 }
+
+.guest-chat .guest-queue-empty > button { width: 100%; }
+.guest-chat .guest-preferences-heading p, .guest-chat .guest-conversation-header p, .guest-chat .guest-help p { margin-top: 3px; }
