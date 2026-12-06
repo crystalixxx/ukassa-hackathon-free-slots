@@ -65,7 +65,7 @@ function RequestForm({ queue, request, onSave, onClose }: {
           <input type="checkbox" checked={w.weekdays.includes(i+1)} onChange={e => {
             const weekdays = e.target.checked ? [...w.weekdays, i+1].sort() : w.weekdays.filter(d => d !== i+1)
             setWindows(windows.map((row, j) => j === index ? { ...w, weekdays } : row))
-          }} />{day}
+          }} /><span>{day}</span>
         </label>)}</div>
         <label>Начало не раньше<input type="time" required value={w.earliest_local} onChange={e =>
           setWindows(windows.map((row, j) => j === index ? { ...w, earliest_local:e.target.value } : row))} /></label>
@@ -111,8 +111,9 @@ export function GuestWaitlist({ queue, chatAvailable, refresh }: {
   }
 
   return <section className="guest-queue" aria-label="Лист ожидания">
-    {queue.requests.map(req => <div key={req.request_id}>
-      <strong>В очереди · {queue.services.find(s => s.service_id === req.preferences.service_id)?.name}</strong>
+    {queue.requests.map(req => <div className="guest-request-card" key={req.request_id}>
+      <span className="guest-request-tag">В очереди</span>
+      <strong>{queue.services.find(s => s.service_id === req.preferences.service_id)?.name}</strong>
       <p>Гостей: {req.preferences.group_size} · до {money(req.preferences.budget_total_minor)} за группу</p>
       {req.preferences.windows.map((w,i) => <p key={i}>{w.weekdays.map(d => days[d-1]).join(', ')} с {w.earliest_local} ({queue.timezone})</p>)}
       <button type="button" className="decline" onClick={() => {setNotice(undefined);setEditing(req)}}>Изменить пожелания</button>
@@ -122,7 +123,11 @@ export function GuestWaitlist({ queue, chatAvailable, refresh }: {
       onClose={editing ? () => setEditing(undefined) : undefined}
       onSave={() => {setNotice(typeof editing === 'object' ? 'updated' : 'saved');setEditing(undefined);refresh()}} />
       : !queue.requests.length && (queue.services.length
-        ? <button type="button" className="decline" onClick={() => {setNotice(undefined);setEditing('new')}}>{booked ? 'Оставить ещё одну заявку' : 'Заявка на занятие'}</button>
+        ? <div className="guest-queue-empty">
+          <strong>{booked ? 'Новая заявка' : 'Пока нет активных заявок'}</strong>
+          <p>Укажите занятие, удобные дни и бюджет.</p>
+          <button type="button" onClick={() => {setNotice(undefined);setEditing('new')}}>{booked ? 'Оставить ещё одну заявку' : 'Заявка на занятие'}</button>
+        </div>
         : <p>Студия ещё не добавила занятия.</p>)}
     {queue.can_leave && (leaving ? <div>
       <p>Снять все ваши заявки с подбора? Оформленные брони сохранятся.</p>
