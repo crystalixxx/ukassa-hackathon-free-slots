@@ -2402,6 +2402,8 @@ export interface operations {
                     /** @enum {string} */
                     action: "publish" | "book" | "withdraw";
                     seats: number;
+                    /** @description Ожидаемый остаток свободной квоты перед изменением; при несовпадении операция отклоняется. */
+                    expected_free_seats?: number;
                     guest_name?: string;
                 };
             };

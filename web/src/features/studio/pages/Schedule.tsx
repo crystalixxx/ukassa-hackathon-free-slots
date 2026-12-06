@@ -9,7 +9,8 @@ import {
 import { Icon } from '../components/Icon'
 import { PaymentReviews } from '../components/PaymentReviews'
 import { ScheduleEditor } from '../components/ScheduleEditor'
-import { SessionQuota } from '../components/SessionQuota'
+import { SessionQuota, pendingQuota } from '../components/SessionQuota'
+import { MonthCalendar, studioDay, dayTitle } from '../components/MonthCalendar'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
 interface ScheduleProps {
@@ -47,6 +48,10 @@ export function Schedule({
     useState<SelectedBooking | null>(null)
   const [lastCanceled, setLastCanceled] = useState<SelectedBooking | null>(null)
 
+  const [selectedDay, setSelectedDay] = useState<string>()
+  const zone = timezone ?? 'Europe/Moscow'
+  const today = studioDay(new Date(), zone)
+
   async function confirmCancel() {
     if (!selected || busy) return
 
@@ -67,6 +72,19 @@ export function Schedule({
       new Date(a.starts_at).getTime() -
       new Date(b.starts_at).getTime(),
   )
+
+  const counts = new Map<string, number>()
+  const pendingDays = new Set<string>()
+  for (const session of sessions) {
+    const key = studioDay(session.starts_at, zone)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+    if (pendingQuota(session.session_id)) pendingDays.add(key)
+  }
+  const activeDay = selectedDay ?? pendingDays.values().next().value ?? today
+  const daySessions = sessions.filter(s => studioDay(s.starts_at, zone) === activeDay)
+  const timeLabel = (value: string) => new Intl.DateTimeFormat('ru-RU', {
+    hour: '2-digit', minute: '2-digit', timeZone: zone,
+  }).format(new Date(value))
 
   return (
     <div className="fs-page">
@@ -91,19 +109,23 @@ export function Schedule({
             </strong>
           </div>
         </section>
-      ) : sessions.length === 0 ? (
-        <section className="fs-panel">
-          <div className="fs-empty">
-            <Icon name="calendar" size={28} />
-            <strong>Нет запланированных занятий</strong>
-            <p>
-              Здесь будут отображаться занятия студии
-            </p>
-          </div>
-        </section>
       ) : (
-        <div className="fs-schedule-list">
-          {sessions.map(({ reservations = [], ...session }) => (
+        <div className="fs-calendar-layout">
+          <MonthCalendar selected={activeDay} today={today} counts={counts}
+            pendingDays={pendingDays} onSelect={setSelectedDay} />
+          <div className="fs-day-schedule">
+            <div className="fs-day-heading">
+              <h2>{dayTitle(activeDay)}</h2>
+              <span>Сеансов: {daySessions.length} · {zone}</span>
+            </div>
+            {daySessions.length === 0 ? <section className="fs-panel">
+              <div className="fs-empty">
+                <Icon name="calendar" size={28} />
+                <strong>На этот день нет сеансов</strong>
+                <p>Выберите другую дату в календаре.</p>
+              </div>
+            </section> : <div className="fs-schedule-list">
+          {daySessions.map(({ reservations = [], ...session }) => (
             <section
               className="fs-panel"
               key={session.session_id}
@@ -111,32 +133,28 @@ export function Schedule({
               <div className="fs-panel-heading">
                 <div>
                   <h2>{session.service_name || 'Занятие'}</h2>
-                  <p>{date(session.starts_at, timezone)}</p>
+                  <p>{timeLabel(session.starts_at)}</p>
                   {session.service_name && <p>{money(session.price_per_seat_minor)} за место ·
                     {' '}{session.deposit_per_seat_minor ? `предоплата ${money(session.deposit_per_seat_minor)}` : 'без предоплаты'}</p>}
                   <p>Передано FreeSlot: {session.published_seats} · Можно выставить ещё: {session.publishable_seats}</p>
                 </div>
 
-                <span
-                  className={`fs-status ${
-                    session.free_seats > 0
-                      ? 'is-success'
-                      : 'is-neutral'
-                  }`}
-                >
-                  {session.free_seats > 0
-                    ? `Свободно в FreeSlot: ${session.free_seats}`
-                    : 'Свободно в FreeSlot: 0'}
-                </span>
+
               </div>
 
+              <div className="fs-session-occupancy">
+                <span>Занято: {session.bookings.reduce((n, b) => n + b.seats, 0) + reservations.filter(b => b.status === 'confirmed').reduce((n, b) => n + b.seats, 0)}</span>
+                <span>В резерве: {reservations.filter(b => b.status === 'held').reduce((n, b) => n + b.seats, 0)}</span>
+                <span className="fs-session-free">Свободно в FreeSlot: {session.free_seats}</span>
+                <span>Вне квоты: {session.publishable_seats}</span>
+              </div>
               {lastCanceled?.sessionId === session.session_id && (
                 <p className="fs-quota" role="status">
                   {lastCanceled.manual
                     ? `Ручная запись отменена. Возвращено мест в FreeSlot: ${lastCanceled.seats}.`
                     : `Исходная запись отменена. Освобождено мест в расписании студии: ${lastCanceled.seats}.`}
                   {!lastCanceled.manual && session.publishable_seats > 0 && Date.parse(session.starts_at) > Date.now()
-                    && ' Чтобы предложить места гостям из очереди, нажмите «Выставить места».'}
+                    && ' Чтобы предложить места гостям из очереди, нажмите «Изменить свободные места».'}
                 </p>
               )}
               {profile?.accepts_deposits === false && session.deposit_per_seat_minor > 0 && Date.parse(session.starts_at) > Date.now() && (
@@ -203,6 +221,8 @@ export function Schedule({
               )}
             </section>
           ))}
+            </div>}
+          </div>
         </div>
       )}
 
