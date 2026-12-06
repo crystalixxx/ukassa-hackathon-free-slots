@@ -2,13 +2,13 @@ import { useState, type FormEvent } from 'react'
 import { studio, checked, problem, type Schedule } from '../../../api/client'
 
 const labels = {
-  publish: 'Выставить места',
+  publish: 'Передать места FreeSlot',
   book: 'Записать вручную',
-  withdraw: 'Забрать свободные места',
+  withdraw: 'Вернуть свободные места',
 }
 type Action = keyof typeof labels
 type Session = Omit<Schedule['sessions'][number], 'reservations'>
-type QuotaCommand = { action: Action; seats: number; command_id: string; guest_name?: string }
+type QuotaCommand = { action: Action; seats: number; command_id: string; guest_name?: string; expected_free_seats?: number }
 
 const storageKey = (sessionId: string) => 'freeslot.pending-quota.' + sessionId
 
@@ -19,7 +19,8 @@ export function pendingQuota(sessionId: string): QuotaCommand | undefined {
     const saved = JSON.parse(raw)
     if (saved && Object.hasOwn(labels, saved.action) && Number.isSafeInteger(saved.seats)
       && saved.seats > 0 && typeof saved.command_id === 'string' && saved.command_id
-      && (saved.action !== 'book' || typeof saved.guest_name === 'string')) return saved
+      && (saved.action !== 'book' || typeof saved.guest_name === 'string')
+      && (saved.expected_free_seats === undefined || (Number.isSafeInteger(saved.expected_free_seats) && saved.expected_free_seats >= 0))) return saved
   } catch {
     // Writes must succeed before a new command can be sent.
   }
@@ -33,16 +34,21 @@ interface Props {
 
 export function SessionQuota({ session, busy, mutate }: Props) {
   const [pending, setPending] = useState(() => pendingQuota(session.session_id))
-  const [action, setAction] = useState<Action>()
+  const [mode, setMode] = useState<'edit' | 'book'>()
   const [quantity, setQuantity] = useState('1')
+  const [initialFree, setInitialFree] = useState(session.free_seats)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const limit = (kind: Action) => kind === 'publish' ? session.publishable_seats : session.free_seats
+  const maximum = session.free_seats + session.publishable_seats
+  const changed = initialFree !== session.free_seats
+  const target = Number(quantity)
+  const delta = target - initialFree
 
-  function start(kind: Action) {
-    setAction(kind)
-    setQuantity('1')
+  function start(next: 'edit' | 'book') {
+    setMode(next)
+    setInitialFree(session.free_seats)
+    setQuantity(String(next === 'edit' ? session.free_seats : 1))
     setName('')
     setError('')
     setNotice('')
@@ -57,23 +63,25 @@ export function SessionQuota({ session, busy, mutate }: Props) {
         const result = await studio.POST('/studio/sessions/{id}/quota', {
           params: { path: { id: session.session_id } }, body: command,
         })
-        // Preserve the key until the UI can report success. A network failure
-        // at any point, including while reloading the schedule, can be retried.
         if ([400, 404, 409].includes(result.response.status)) {
           sessionStorage.removeItem(storageKey(session.session_id))
           setPending(undefined)
+          if (result.response.status === 409) {
+            setMode(undefined)
+            throw new Error('Остаток мест изменился или мест недостаточно. Проверьте обновлённый остаток и повторите действие.')
+          }
         }
         checked(result)
       })
       sessionStorage.removeItem(storageKey(session.session_id))
       setPending(undefined)
       const messages = {
-        publish: `Выставлено мест: ${command.seats}.`,
+        publish: `Передано FreeSlot мест: ${command.seats}.`,
         book: `${command.guest_name} — запись подтверждена. Мест: ${command.seats}.`,
         withdraw: `Возвращено мест: ${command.seats}. Теперь их можно открыть в расписании студии.`,
       }
       setNotice(messages[command.action])
-      setAction(undefined)
+      setMode(undefined)
     } catch (e) {
       setError(problem(e))
     }
@@ -81,14 +89,31 @@ export function SessionQuota({ session, busy, mutate }: Props) {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!action || busy) return
-    const seats = Number(quantity)
-    if (!Number.isSafeInteger(seats) || seats < 1 || seats > limit(action)) {
-      setError(`Доступно мест для этой операции: ${limit(action)}.`)
+    if (!mode || busy) return
+    if (!quantity.trim() || !Number.isSafeInteger(target) || target < (mode === 'book' ? 1 : 0)) {
+      setError('Введите целое допустимое количество мест.')
       return
     }
-    await send({ action, seats, command_id: crypto.randomUUID(),
-      ...(action === 'book' ? { guest_name: name.trim() } : {}) })
+    if (mode === 'book') {
+      if (target > session.free_seats) {
+        setError(`Свободно в FreeSlot: ${session.free_seats}. Уменьшите количество мест.`)
+        return
+      }
+      if (!name.trim()) { setError('Укажите имя гостя.'); return }
+      await send({ action: 'book', seats: target, command_id: crypto.randomUUID(), guest_name: name.trim() })
+      return
+    }
+    if (changed) {
+      setError('Остаток изменился. Обновите значение перед сохранением.')
+      return
+    }
+    if (target > maximum) {
+      setError(`Можно указать от 0 до ${maximum} мест. Остальные места уже заняты или зарезервированы.`)
+      return
+    }
+    if (delta === 0) { setMode(undefined); setNotice('Количество мест не изменилось.'); return }
+    await send({ action: delta > 0 ? 'publish' : 'withdraw', seats: Math.abs(delta),
+      expected_free_seats: initialFree, command_id: crypto.randomUUID() })
   }
 
   if (pending) return <div className="fs-quota">
@@ -102,33 +127,43 @@ export function SessionQuota({ session, busy, mutate }: Props) {
     return (notice || error) ? <p role="status">{notice || error}</p> : null
   }
   return <div className="fs-quota">
-    {!action ? <>
+    {!mode ? <>
       <div className="fs-form-row">
-        {(Object.keys(labels) as Action[]).map(kind =>
-          <button key={kind} type="button" className="fs-button"
-            disabled={busy || limit(kind) < 1} onClick={() => start(kind)}>{labels[kind]}</button>)}
+        <button type="button" className="fs-button" disabled={busy || maximum === 0}
+          onClick={() => start('edit')}>Изменить свободные места</button>
+        <button type="button" className="fs-button" disabled={busy || session.free_seats === 0}
+          onClick={() => start('book')}>Записать вручную</button>
       </div>
       {notice && <p role="status">{notice}</p>}
-      {error && <p className="fs-error" role="alert">{error}</p>}
-    </> : <form onSubmit={submit}>
-      <strong>{labels[action]}</strong>
-      <p>{action === 'publish'
-        ? 'Сначала отметьте эти места в своём расписании как занятые под FreeSlot.'
-        : action === 'withdraw' ? 'Откройте места в своём расписании после подтверждения возврата.'
-          : 'Гость займёт места в FreeSlot. Оплату по ручной записи принимает студия.'}</p>
+      {error && <p className="fs-error" role="alert">{error} Свободно сейчас: {session.free_seats}.</p>}
+    </> : <form onSubmit={submit} noValidate>
+      <strong>{mode === 'edit' ? 'Изменить свободные места FreeSlot' : 'Записать вручную'}</strong>
+      <p>{mode === 'book'
+        ? 'Гость займёт места в FreeSlot. Оплату по ручной записи принимает студия.'
+        : 'Меняется только свободная квота FreeSlot. Записи и резервы на оплату сохраняются.'}</p>
+      <p>Свободно сейчас: <strong>{session.free_seats}</strong>{mode === 'edit' && ` · Допустимо: 0–${maximum}`}</p>
+      {mode === 'edit' && changed && <div role="status">
+        Остаток изменился с {initialFree} до {session.free_seats}.
+        {' '}<button type="button" className="fs-text-button" disabled={busy}
+          onClick={() => { setInitialFree(session.free_seats); setQuantity(String(session.free_seats)); setError('') }}>Обновить значение</button>
+      </div>}
       <div className="fs-form-row">
-        {action === 'book' && <label>Имя гостя<input required maxLength={160} value={name}
+        {mode === 'book' && <label>Имя гостя<input required maxLength={160} value={name}
           disabled={busy} onChange={e => setName(e.target.value)} autoFocus /></label>}
-        <label>Количество мест<input type="number" min="1" step="1" value={quantity} required
-          disabled={busy} autoFocus={action !== 'book'} onChange={e => setQuantity(e.target.value)} /></label>
-        <span>Доступно: {limit(action)}</span>
+        <label>{mode === 'edit' ? 'Новый остаток' : 'Количество мест'}<input type="number" min={mode === 'edit' ? 0 : 1}
+          max={mode === 'edit' ? maximum : session.free_seats} step="1" value={quantity} required
+          disabled={busy} autoFocus={mode === 'edit'} onChange={e => setQuantity(e.target.value)} /></label>
       </div>
+      {mode === 'edit' && quantity.trim() && Number.isSafeInteger(target) && delta !== 0 &&
+        <p>{delta > 0
+          ? `Будет передано мест: ${delta}. Сначала заблокируйте их в основном расписании студии.`
+          : `Будет возвращено мест: ${-delta}. Откройте их в основном расписании после сохранения.`}</p>}
       {error && <p className="fs-error" role="alert">{error}</p>}
       <div className="fs-form-row">
-        <button type="submit" className="fs-button" disabled={busy || (action === 'book' && !name.trim())}>
-          {busy ? 'Сохраняем…' : labels[action]}
+        <button type="submit" className="fs-button" disabled={busy || (mode === 'edit' && changed)}>
+          {busy ? 'Сохраняем…' : mode === 'edit' ? 'Сохранить' : 'Записать'}
         </button>
-        <button type="button" className="fs-text-button" disabled={busy} onClick={() => setAction(undefined)}>Назад</button>
+        <button type="button" className="fs-text-button" disabled={busy} onClick={() => { setMode(undefined); setError('') }}>Назад</button>
       </div>
     </form>}
   </div>

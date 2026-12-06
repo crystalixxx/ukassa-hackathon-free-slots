@@ -14,9 +14,10 @@ import (
 var errQuota = errors.New("insufficient seats for studio operation")
 
 type quotaInput struct {
-	Action    string `json:"action"`
-	Seats     int    `json:"seats"`
-	GuestName string `json:"guest_name"`
+	Action            string `json:"action"`
+	Seats             int    `json:"seats"`
+	GuestName         string `json:"guest_name"`
+	ExpectedFreeSeats *int   `json:"expected_free_seats,omitempty"`
 }
 
 func (i Inventory) changeQuota(ctx context.Context, tx *sql.Tx, a platform.Actor, id string, input quotaInput) (any, error) {
@@ -26,6 +27,10 @@ func (i Inventory) changeQuota(ctx context.Context, tx *sql.Tx, a platform.Actor
  AND s.starts_at>statement_timestamp() AND s.service_id IS NOT NULL FOR UPDATE OF s`, id, a.StudioID).Scan(&free, &publishable)
 	if err != nil {
 		return nil, err
+	}
+	// The studio transaction lock serializes quota changes and guest holds.
+	if input.ExpectedFreeSeats != nil && *input.ExpectedFreeSeats != free {
+		return nil, errQuota
 	}
 	result := map[string]any{"ok": true}
 	switch input.Action {

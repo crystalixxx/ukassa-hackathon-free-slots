@@ -2444,6 +2444,12 @@
                     "minimum": 1,
                     "maximum": 2147483647
                   },
+                  "expected_free_seats": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "Ожидаемый остаток свободной квоты перед изменением; при несовпадении операция отклоняется."
+                  },
                   "guest_name": {
                     "type": "string",
                     "minLength": 1,

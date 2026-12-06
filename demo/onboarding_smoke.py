@@ -136,6 +136,31 @@ def main():
     assert call("/studio/waitlist", token=other_admin)["requests"][0]["status"] == "waiting"
     paid_session, = call("/studio/schedule", token=other_admin)["sessions"]
     assert paid_session["free_seats"] == 2 and paid_session["reservations"] == [] and messages(other_guest) == []
+    # Calendar editor changes the free quota by a delta with a snapshot precondition.
+    quota_path = "/studio/sessions/" + other_session["session_id"] + "/quota"
+    def current():
+        return call("/studio/schedule", token=other_admin)["sessions"][0]
+    manual = {"action": "book", "seats": 1, "guest_name": "Calendar guest", "command_id": "calendar-manual"}
+    created = call(quota_path, method="POST", token=other_admin, body=manual)
+    assert call(quota_path, method="POST", token=other_admin, body=manual) == created
+    assert current()["free_seats"] == 1
+    call(quota_path, method="POST", token=other_admin,
+         body={"action": "withdraw", "seats": 1, "expected_free_seats": 2, "command_id": "calendar-stale"}, expected=409)
+    call(quota_path, method="POST", token=other_admin,
+         body={"action": "withdraw", "seats": 2, "expected_free_seats": 1, "command_id": "calendar-too-many"}, expected=409)
+    assert current()["free_seats"] == 1
+    withdraw = {"action": "withdraw", "seats": 1, "expected_free_seats": 1, "command_id": "calendar-withdraw"}
+    call(quota_path, method="POST", token=other_admin, body=withdraw)
+    call(quota_path, method="POST", token=other_admin, body=withdraw)
+    assert current()["free_seats"] == 0
+    assert current()["bookings"] == [{"booking_id": created["booking_id"], "guest_name": "Calendar guest", "seats": 1}]
+    restore = {"action": "publish", "seats": 1, "expected_free_seats": 0, "command_id": "calendar-restore"}
+    call(quota_path, method="POST", token=other_admin, body=restore)
+    assert current()["free_seats"] == 1 and current()["bookings"][0]["booking_id"] == created["booking_id"]
+    call("/studio/bookings/" + created["booking_id"] + "/cancel", method="POST", token=other_admin,
+         body={"command_id": "calendar-cancel"})
+    assert current()["bookings"] == [] and current()["free_seats"] == 2
+    print("OK: calendar quota precondition, manual booking, idempotency, persistence and cancellation")
     print("OK: два кабинета и чата, импорт, отмена, очередь без магазина и подтверждение без предоплаты")
 
 
