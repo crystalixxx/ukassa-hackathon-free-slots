@@ -645,6 +645,8 @@ export interface components {
             in_reply_to?: string;
         } & (unknown & unknown & unknown);
         Window: {
+            /** Format: date */
+            local_date?: string;
             weekdays: number[];
             earliest_local: string;
         };

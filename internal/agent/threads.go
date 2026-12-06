@@ -121,7 +121,7 @@ func (h chat) scopedTurn(ctx context.Context, tx *sql.Tx, a platform.Actor, id s
 		result = decision{Action: "draft", Relation: input.Choice, Patch: *state.Pending}
 	} else {
 		var err error
-		result, err = h.model.decide(ctx, map[string]any{"state": state, "booking": current, "thread": thread, "has_booking": bookingID != ""}, history, *input.Text)
+		result, err = h.decideTurn(ctx, state, current, thread, history, *input.Text, bookingID != "")
 		if err != nil {
 			return reply, nil, err
 		}

@@ -9,9 +9,10 @@ interface Props {
   state?: components['schemas']['GuestOfferState']
   waiting?: boolean
   timezone: string
+  confirmationInChat?: boolean
 }
 
-export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Props) {
+export function CheckoutCard({ offer, bookingId, state, waiting, timezone, confirmationInChat }: Props) {
   const guest = useGuest()
   const [acceptedId, setId] = useState<string>()
   const id = bookingId ?? acceptedId ?? state?.booking_id
@@ -110,7 +111,7 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Pro
           {!id && offerText && <p>{offerText}{waiting && ' Ваша заявка остаётся в очереди.'}</p>}
         </>
       )}
-      {status && (
+      {status && !(status.status === 'CONFIRMED' && confirmationInChat) && (
         <p>
           {status.status === 'CONFIRMED'
             ? 'Бронь подтверждена'

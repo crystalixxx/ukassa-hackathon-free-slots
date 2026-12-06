@@ -1,9 +1,30 @@
 import { useGuest } from '../../api/guestContext'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useEffect, useRef, useState, type FormEvent } from 'react'
 import { checked, problem, date, type Message } from '../../api/client'
 import type { components } from '../../api/schema'
 import { CheckoutCard } from '../checkout/CheckoutCard'
 import { GuestWaitlist, budgetText, timeText } from './GuestWaitlist'
+
+const notifications: Partial<Record<Message['kind'], string>> = {
+  offer: 'Освободились места',
+  invoice: 'Счёт на предоплату готов',
+  confirmation: 'Бронь подтверждена',
+}
+
+function historyKey(message: Message) {
+  if (message.offer) return 'offer:' + message.offer.offer_id + ':' + message.offer.version
+  if (message.booking_id && message.kind === 'confirmation')
+    return 'confirmation:' + message.booking_id
+  return 'message:' + message.message_id
+}
+
+function isBookingEvent(message: Message) {
+  return (
+    message.kind === 'invoice' ||
+    message.kind === 'confirmation' ||
+    (message.kind === 'text' && message.text === 'Места зарезервированы.')
+  )
+}
 
 type Queue = components['schemas']['GuestWaitlist']
 type Thread = components['schemas']['RequestThread']
@@ -172,6 +193,13 @@ function NewRequest({
 }) {
   const guest = useGuest()
   const [text, setText] = useState('')
+  const composer = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const field = composer.current
+    if (!field) return
+    field.style.height = 'auto'
+    field.style.height = field.scrollHeight + (field.offsetHeight - field.clientHeight) + 'px'
+  }, [text, available])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const startKey = useRef('')
@@ -228,6 +256,12 @@ function NewRequest({
           <label htmlFor="new-request">На какое занятие хотите попасть?</label>
           <textarea
             id="new-request"
+            ref={composer}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }}
             rows={2}
             placeholder="Например, хотим вдвоём в пятницу после семи…"
             value={text}
@@ -281,11 +315,52 @@ function Conversation({
   const [error, setError] = useState('')
   const [readError, setReadError] = useState('')
   const [reload, setReload] = useState(0)
+  const statusesByOffer = new Map(queue.offer_states.map((o) => [o.offer_id, o]))
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const bookingCards = new Map<string, string>()
+  const confirmations = new Map<string, string>()
+  for (const message of messages) {
+    if (!message.booking_id || !isBookingEvent(message)) continue
+    if (message.kind === 'confirmation') {
+      if (!confirmations.has(message.booking_id))
+        confirmations.set(message.booking_id, message.message_id)
+    } else {
+      bookingCards.set(message.booking_id, message.message_id)
+    }
+  }
+  for (const message of messages) {
+    const id = message.offer && statusesByOffer.get(message.offer.offer_id)?.booking_id
+    if (id) bookingCards.set(id, message.message_id)
+  }
+  useLayoutEffect(() => {
+    const field = composer.current
+    if (!field) return
+    field.style.height = 'auto'
+    field.style.height = field.scrollHeight + (field.offsetHeight - field.clientHeight) + 'px'
+  }, [draft, available])
+
+  const [notice, setNotice] = useState<Message>()
+  const history = useRef<HTMLDivElement>(null)
+  const lastMessage = messages.at(-1)?.message_id
+
+  useEffect(() => {
+    const panel = history.current
+    if (panel) panel.scrollTop = panel.scrollHeight
+  }, [lastMessage])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(undefined), 10000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
   const retry = useRef<{ signature: string; id: string } | undefined>(undefined)
   useEffect(() => {
     const ctrl = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     let after = ''
+    let caughtUp = false
+    const seen = new Set<string>()
     async function read() {
       try {
         const page = checked(
@@ -295,11 +370,26 @@ function Conversation({
           }),
         )
         if (ctrl.signal.aborted) return
-        setMessages((prev) => {
-          const seen = new Set(prev.map((m) => m.message_id))
-          return [...prev, ...page.messages.filter((m) => !seen.has(m.message_id))]
-        })
-        after = page.next_cursor
+        if (page.messages.length) {
+          const fresh = page.messages.filter((message) => {
+            const key = historyKey(message)
+            if (seen.has(key)) return false
+            seen.add(key)
+            return true
+          })
+          if (fresh.length)
+            setMessages((previous) => {
+              const known = new Set(previous.map(historyKey))
+              const added = fresh.filter((message) => !known.has(historyKey(message)))
+              return added.length ? [...previous, ...added] : previous
+            })
+          if (caughtUp) {
+            const newest = [...fresh].reverse().find((message) => notifications[message.kind])
+            if (newest) setNotice(newest)
+          }
+        }
+        if (page.messages.length < 100) caughtUp = true
+        after = page.next_cursor || after
         setAvailable(page.chat_available)
         setReadError('')
         if (page.messages.length === 100) {
@@ -362,7 +452,7 @@ function Conversation({
   const lastText = messages.filter((m) => m.role === 'agent').at(-1)?.message_id
   return (
     <div className="fs-panel">
-      <div className="messages" role="log" aria-label="Переписка по заявке">
+      <div ref={history} className="messages" role="log" aria-label="Переписка по заявке">
         {id === 'archive' && <p>Здесь сохранены сообщения из прежнего общего чата.</p>}
         {thread && <strong>{statuses[thread.status]}</strong>}
         {!messages.length && available && thread?.status === 'draft' && (
@@ -373,15 +463,33 @@ function Conversation({
           </p>
         )}
         {messages.map((m) => {
-          const offer = queue.offer_states.find((o) => o.offer_id === m.offer?.offer_id)
+          const offer = m.offer ? statusesByOffer.get(m.offer.offer_id) : undefined
           const name = queue.services.find((s) => s.service_id === offer?.service_id)?.name
+          const lifecycle = isBookingEvent(m)
+          const confirmed = m.kind === 'confirmation'
+          if (
+            m.booking_id &&
+            lifecycle &&
+            (confirmed ? confirmations : bookingCards).get(m.booking_id) !== m.message_id
+          )
+            return null
+          const cardBookingId = m.booking_id ?? offer?.booking_id
           return (
             <article
               key={m.message_id}
-              className={'bubble ' + (m.role === 'guest' ? 'outgoing' : '')}
+              id={'chat-message-' + m.message_id}
+              tabIndex={-1}
+              className={
+                'bubble ' +
+                (m.role === 'guest' ? 'outgoing' : confirmed ? 'booking-confirmation' : '')
+              }
             >
               <small>{m.role === 'guest' ? 'Вы' : 'Студия'}</small>
-              <p>{m.text}</p>
+              {confirmed ? (
+                <strong>Бронь подтверждена</strong>
+              ) : (
+                !(m.booking_id && lifecycle) && <p>{m.text}</p>
+              )}
               {m.offer && (
                 <strong>
                   {name ?? queue.services.find((s) => s.service_id === thread?.service_id)?.name}
@@ -390,11 +498,14 @@ function Conversation({
               {m.offer && offer?.status === 'open' && (
                 <small>Ответьте до {date(m.offer.valid_until, queue.timezone)}</small>
               )}
-              {(m.offer || m.booking_id) && (
+              {(m.offer ||
+                (m.booking_id &&
+                  (!lifecycle || bookingCards.get(m.booking_id) === m.message_id))) && (
                 <CheckoutCard
                   offer={m.offer}
                   bookingId={m.booking_id}
                   timezone={queue.timezone}
+                  confirmationInChat={!!cardBookingId && confirmations.has(cardBookingId)}
                   state={offer}
                   waiting={thread?.status === 'waiting'}
                 />
@@ -430,6 +541,36 @@ function Conversation({
           )
         })}
       </div>
+      {notice && (
+        <aside className="chat-notice" aria-label="Уведомление чата">
+          <div role="status">{notifications[notice.kind]}</div>
+          <button
+            type="button"
+            onClick={() => {
+              const target = document.getElementById(
+                'chat-message-' +
+                  ((notice.kind !== 'confirmation' &&
+                    notice.booking_id &&
+                    bookingCards.get(notice.booking_id)) ||
+                    notice.message_id),
+              )
+              target?.focus({ preventScroll: true })
+              target?.scrollIntoView({ block: 'nearest' })
+              setNotice(undefined)
+            }}
+          >
+            Показать в чате
+          </button>
+          <button
+            type="button"
+            className="decline"
+            aria-label="Закрыть уведомление"
+            onClick={() => setNotice(undefined)}
+          >
+            ×
+          </button>
+        </aside>
+      )}
       {readError && (
         <p className="error" role="alert">
           {readError}
@@ -449,6 +590,12 @@ function Conversation({
           <label htmlFor="draft">Ваше сообщение</label>
           <textarea
             id="draft"
+            ref={composer}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }}
             rows={2}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

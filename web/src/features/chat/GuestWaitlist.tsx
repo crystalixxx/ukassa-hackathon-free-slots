@@ -14,7 +14,9 @@ export function budgetText(p: Preferences) {
     : 'До ' + money(p.budget_total_minor) + ' за группу'
 }
 export function timeText(w: Preferences['windows'][number]) {
-  const day = w.weekdays.length === 7 ? 'Любой день' : w.weekdays.map((d) => days[d - 1]).join(', ')
+  const day =
+    w.local_date ||
+    (w.weekdays.length === 7 ? 'Любой день' : w.weekdays.map((d) => days[d - 1]).join(', '))
   return w.earliest_local === '00:00' ? day : day + ' с ' + w.earliest_local
 }
 
@@ -39,7 +41,7 @@ function RequestForm({
   const [size, setSize] = useState(String(prior?.group_size ?? 1))
   const [budget, setBudget] = useState(prior ? String(prior.budget_total_minor / 100) : '')
   const [windows, setWindows] = useState<Preferences['windows']>(
-    prior?.windows ?? [{ weekdays: [], earliest_local: '00:00' }],
+    prior?.windows ?? [{ weekdays: [], earliest_local: '' }],
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -147,23 +149,51 @@ function RequestForm({
         {windows.map((w, index) => (
           <fieldset key={index}>
             <legend>Дни и время ({queue.timezone})</legend>
-            <div className="guest-days">
-              {days.map((day, i) => (
-                <label key={day}>
-                  <input
-                    type="checkbox"
-                    checked={w.weekdays.includes(i + 1)}
-                    onChange={(e) => {
-                      const weekdays = e.target.checked
-                        ? [...w.weekdays, i + 1].sort()
-                        : w.weekdays.filter((d) => d !== i + 1)
-                      setWindows(windows.map((row, j) => (j === index ? { ...w, weekdays } : row)))
-                    }}
-                  />
-                  {day}
-                </label>
-              ))}
-            </div>
+            <label>
+              Конкретная дата
+              <input
+                type="date"
+                value={w.local_date ?? ''}
+                onChange={(e) => {
+                  const local_date = e.target.value
+                  const day = local_date
+                    ? ((new Date(local_date + 'T00:00:00Z').getUTCDay() + 6) % 7) + 1
+                    : 0
+                  setWindows(
+                    windows.map((row, j) =>
+                      j === index
+                        ? {
+                            ...row,
+                            local_date: local_date || undefined,
+                            weekdays: day ? [day] : [],
+                          }
+                        : row,
+                    ),
+                  )
+                }}
+              />
+            </label>
+            {!w.local_date && (
+              <div className="guest-days">
+                {days.map((day, i) => (
+                  <label key={day}>
+                    <input
+                      type="checkbox"
+                      checked={w.weekdays.includes(i + 1)}
+                      onChange={(e) => {
+                        const weekdays = e.target.checked
+                          ? [...w.weekdays, i + 1].sort()
+                          : w.weekdays.filter((d) => d !== i + 1)
+                        setWindows(
+                          windows.map((row, j) => (j === index ? { ...w, weekdays } : row)),
+                        )
+                      }}
+                    />
+                    {day}
+                  </label>
+                ))}
+              </div>
+            )}
             <label>
               Начало не раньше
               <input
@@ -194,7 +224,7 @@ function RequestForm({
           <button
             className="decline"
             type="button"
-            onClick={() => setWindows([...windows, { weekdays: [], earliest_local: '00:00' }])}
+            onClick={() => setWindows([...windows, { weekdays: [], earliest_local: '' }])}
           >
             Ещё дни и время
           </button>

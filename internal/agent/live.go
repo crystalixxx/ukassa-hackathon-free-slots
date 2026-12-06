@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 
+	"freeslot.local/app/internal/booking/inventory"
 	"freeslot.local/app/internal/platform"
 )
 
@@ -17,6 +18,18 @@ type sendInput struct {
 	RequestID string  `json:"request_id,omitempty"`
 	Choice    string  `json:"choice,omitempty"`
 	InReplyTo string  `json:"in_reply_to,omitempty"`
+}
+
+func (h chat) decideTurn(ctx context.Context, state *turnState, guest GuestContext, thread inventory.RequestThread, history []modelMessage, text string, hasBooking bool) (decision, error) {
+	if result, handled := localTurn(state, text); handled {
+		return result, nil
+	}
+	modelState := *state
+	modelState.GuestName, modelState.GuestPhone = "", ""
+	for i := range history {
+		history[i].Content = phoneCandidate.ReplaceAllString(history[i].Content, "[номер телефона]")
+	}
+	return h.model.decide(ctx, map[string]any{"state": modelState, "booking": guest, "thread": thread, "has_booking": hasBooking}, history, phoneCandidate.ReplaceAllString(text, "[номер телефона]"))
 }
 
 func (h chat) liveTurn(w http.ResponseWriter, r *http.Request, a platform.Actor, in sendInput) {
@@ -75,7 +88,8 @@ func (h chat) liveTurn(w http.ResponseWriter, r *http.Request, a platform.Actor,
 	} else if len(guest.Threads) > 1 {
 		reply = Msg{MessageID: "agent:" + in.ID, Role: "agent", Kind: "text", Text: "Откройте нужную заявку в разделе «Мои заявки»."}
 	} else {
-		result, e := h.model.decide(ctx, map[string]any{"state": state, "booking": guest, "has_booking": bookingID != ""}, history, *in.Text)
+		state = state.editableDraft(guest.Requests)
+		result, e := h.decideTurn(ctx, &state, guest, thread, history, *in.Text, bookingID != "")
 		if e != nil {
 			err = e
 		} else {
