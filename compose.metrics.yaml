@@ -18,14 +18,14 @@ services:
       - ./monitoring/scrape.yaml:/etc/vm/scrape.yaml:ro
       - vmdata:/storage
     ports:
-      - "127.0.0.1:8428:8428"
+      - "127.0.0.1:${VICTORIA_PORT:-8428}:8428"
   grafana:
     image: grafana/grafana:11.6.0
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-freeslot-local}
       GF_USERS_ALLOW_SIGN_UP: "false"
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - grafanadata:/var/lib/grafana
       - ./monitoring/provisioning:/etc/grafana/provisioning:ro
