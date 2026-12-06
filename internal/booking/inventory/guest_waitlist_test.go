@@ -1,11 +1,49 @@
 package inventory_test
 
 import (
+	"strings"
 	"testing"
 
 	"freeslot.local/app/internal/booking/checkout"
 	"freeslot.local/app/internal/booking/inventory"
 )
+
+func TestWaitlistShowsContactsOnTheMatchingRequest(t *testing.T) {
+	f := newFixture(t)
+	f.exec("INSERT INTO booking.services(studio_id,id) VALUES($1,'jump')", f.actor.StudioID)
+	legacy := f.wait("pair", preferences())
+	p := preferences()
+	p.ServiceID = "jump"
+	cmd := map[string]any{"command_id": "with-contact", "preferences": p, "guest_name": "Мария Ивановна Соколова", "guest_phone": "123"}
+	f.call(f.actor, "POST", "/guest/wait-requests", cmd, 400, nil)
+	cmd["guest_phone"] = "8 (900) 000-00-00"
+	var req inventory.WaitRequest
+	f.call(f.actor, "POST", "/guest/wait-requests", cmd, 200, &req)
+	f.call(f.actor, "POST", "/guest/wait-requests", cmd, 200, nil)
+	p.GroupSize = 1
+	f.call(f.actor, "PATCH", "/guest/wait-requests/"+req.RequestID, map[string]any{
+		"command_id": "edit", "expected_version": req.Version, "preferences": p,
+	}, 200, nil)
+	var list struct {
+		Requests []struct {
+			ID    string `json:"request_id"`
+			Name  string `json:"guest_name"`
+			Phone string `json:"guest_phone"`
+		}
+	}
+	f.call(f.actor, "GET", "/studio/waitlist", nil, 200, &list)
+	if len(list.Requests) != 2 || list.Requests[0].ID != legacy.RequestID ||
+		list.Requests[0].Name != "" || list.Requests[0].Phone != "" || list.Requests[1].ID != req.RequestID ||
+		list.Requests[1].Name != cmd["guest_name"] || list.Requests[1].Phone != "+79000000000" {
+		t.Fatal("waitlist returned incorrect per-request contacts")
+	}
+	for _, path := range []string{"/guest/wait-requests", "/internal/guest-context"} {
+		resp := serve(f.mux, f.actor, "GET", path, nil)
+		if resp.Code != 200 || strings.Contains(resp.Body.String(), "guest_phone") || strings.Contains(resp.Body.String(), "guest_name") {
+			t.Errorf("unexpected contact fields or response status on %s", path)
+		}
+	}
+}
 
 type guestQueue struct {
 	Requests    []inventory.WaitRequest

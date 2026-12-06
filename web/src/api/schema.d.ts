@@ -780,6 +780,8 @@ export interface components {
             preferences: components["schemas"]["Preferences"];
             /** @enum {string} */
             status: "waiting" | "offered" | "held" | "confirmed";
+            guest_name?: string;
+            guest_phone?: string;
         };
         GuestOfferState: {
             offer_id: string;
@@ -1242,6 +1244,8 @@ export interface operations {
                     command_id: string;
                     preferences: components["schemas"]["Preferences"];
                     thread_id?: string;
+                    guest_name?: string;
+                    guest_phone?: string;
                 };
             };
         };
@@ -1860,6 +1864,10 @@ export interface operations {
                                 seats: number;
                                 /** @enum {string} */
                                 status: "held" | "confirmed";
+                                /** @description Полная стоимость за всех гостей по условиям принятого предложения, в копейках. */
+                                total_minor: number;
+                                /** @description Предоплата за всех гостей по условиям принятого предложения, в копейках. */
+                                deposit_minor: number;
                             }[];
                             service_name: string;
                             /** @description Всего мест, выделенных FreeSlot, включая занятые. */
@@ -2499,6 +2507,8 @@ export interface operations {
                     command_id: string;
                     preferences: components["schemas"]["Preferences"];
                     thread_id?: string;
+                    guest_name?: string;
+                    guest_phone?: string;
                 };
             };
         };

@@ -14,26 +14,31 @@ func main() {
 	flag.Parse()
 	ctx, stop := platform.Context()
 	defer stop()
-	for _, service := range []string{"booking", "agent"} {
-		db, err := platform.OpenDB(ctx, service)
-		if err != nil {
+	booking, err := platform.OpenDB(ctx, "booking")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer booking.Close()
+	for _, module := range []string{"inventory", "checkout"} {
+		if err := migrations.Apply(ctx, booking, "booking", module, migrations.Files); err != nil {
 			log.Fatal(err)
 		}
-		modules := []string{"agent"}
-		if service == "booking" {
-			modules = []string{"inventory", "checkout"}
+	}
+	if *seed {
+		if err := migrations.Apply(ctx, booking, "booking", "demo", os.DirFS(".")); err != nil {
+			log.Fatal(err)
 		}
-		for _, module := range modules {
-			if err := migrations.Apply(ctx, db, service, module, migrations.Files); err != nil {
-				log.Fatal(err)
-			}
-		}
-		if service == "booking" && *seed {
-			if err := migrations.Apply(ctx, db, service, "demo", os.DirFS(".")); err != nil {
-				log.Fatal(err)
-			}
-		}
-		db.Close()
+	}
+	agent, err := platform.OpenDB(ctx, "agent")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer agent.Close()
+	if err := migrations.Apply(ctx, agent, "agent", "agent", migrations.Files); err != nil {
+		log.Fatal(err)
+	}
+	if err := migrations.BackfillWaitRequestContacts(ctx, booking, agent); err != nil {
+		log.Fatal(err)
 	}
 	log.Print("migrations applied")
 }

@@ -14,9 +14,11 @@ export function Waitlist({ requests, publicPath }: { requests?: WaitlistRow[]; p
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
   const term = search.trim().toLocaleLowerCase('ru')
+  const phoneDigits = /^[+\d\s().-]+$/.test(term) ? term.replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7') : ''
   const filtered = requests?.filter((row) =>
     (status === 'all' || row.status === status) &&
-    [row.request_id, row.guest_id, row.service_name].some(value => value.toLocaleLowerCase('ru').includes(term)),
+    ([row.guest_name, row.service_name, row.request_id, row.guest_id].some(value => value?.toLocaleLowerCase('ru').includes(term)) ||
+      (phoneDigits !== '' && row.guest_phone?.includes(phoneDigits))),
   )
 
   return (
@@ -62,8 +64,8 @@ export function Waitlist({ requests, publicPath }: { requests?: WaitlistRow[]; p
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск по запросам"
-              aria-label="Поиск по запросам"
+              placeholder="Имя, телефон или занятие"
+              aria-label="Поиск по имени, телефону или занятию"
             />
           </div>
 
@@ -82,7 +84,7 @@ export function Waitlist({ requests, publicPath }: { requests?: WaitlistRow[]; p
           <table className="fs-table">
             <thead>
               <tr>
-                <th>Клиент / запрос</th>
+                <th>Клиент</th>
                 <th>Пожелания</th>
                 <th>Мест</th>
                 <th>Бюджет</th>
@@ -90,9 +92,12 @@ export function Waitlist({ requests, publicPath }: { requests?: WaitlistRow[]; p
               </tr>
             </thead>
             <tbody>
-              {filtered?.map(({ request_id, guest_id, service_name, preferences, status }) => (
+              {filtered?.map(({ request_id, guest_name, guest_phone, service_name, preferences, status }) => (
                 <tr key={request_id}>
-                  <td>{guest_id}<br/><small>{request_id}</small></td>
+                  <td>
+                    <div>{guest_name || 'Имя не указано'}</div>
+                    {guest_phone ? <a href={'tel:' + guest_phone}>{guest_phone}</a> : <small>Телефон не указан</small>}
+                  </td>
                   <td>{service_name}{preferences.windows.map((w, index) => (
                     <div key={index}>{w.weekdays.map(d => weekdays[d]).join(', ')} с {w.earliest_local}</div>
                   ))}</td>

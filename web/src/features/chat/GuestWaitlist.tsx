@@ -38,6 +38,8 @@ function RequestForm({
   const guest = useGuest()
   const prior = request?.preferences
   const [chosenService, setChosenService] = useState('')
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
   const service = thread.service_id || chosenService
   const [unlimited, setUnlimited] = useState(prior?.budget_unlimited ?? false)
   const [size, setSize] = useState(String(prior?.group_size ?? 1))
@@ -63,7 +65,8 @@ function RequestForm({
       budget_total_minor: unlimited ? 0 : Math.round(Number(budget) * 100),
       windows,
     }
-    const body = JSON.stringify(preferences)
+    const contact = { guest_name: name.trim(), guest_phone: phone.trim() }
+    const body = JSON.stringify({ preferences, ...(!request && contact) })
     if (retry.current?.body !== body) retry.current = { body, key: crypto.randomUUID() }
     const command_id = retry.current.key
     setBusy(true)
@@ -79,7 +82,7 @@ function RequestForm({
       } else {
         checked(
           await guest.POST('/guest/wait-requests', {
-            body: { preferences, command_id, thread_id: thread.request_id },
+            body: { preferences, command_id, thread_id: thread.request_id, ...contact },
           }),
         )
       }
@@ -96,6 +99,20 @@ function RequestForm({
       <fieldset disabled={busy}>
         <legend>{request ? 'Изменить пожелания' : 'Заявка на занятие'}</legend>
         <div className="guest-fields">
+          {!request && (
+            <>
+              <label>
+                Имя или ФИО
+                <input required autoComplete="name" minLength={2} maxLength={80}
+                  value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
+              <label>
+                Телефон для связи
+                <input required type="tel" autoComplete="tel" maxLength={40}
+                  placeholder="+7 900 123-45-67" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              </label>
+            </>
+          )}
           {!thread.service_id && (
             <label>
               Занятие

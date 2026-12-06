@@ -202,9 +202,9 @@ func TestNewChatRequestCollectsContact(t *testing.T) {
 	if err != nil || state.Awaiting != "guest_name" || tools.created.CommandID != "" {
 		t.Fatalf("expected name step, got %+v, %v", state, err)
 	}
-	name, handled := localTurn(&state, "Меня зовут Мария")
+	name, handled := localTurn(&state, "Меня зовут Мария Ивановна Соколова")
 	_, err = h.execute(t.Context(), platform.Actor{}, "name", name, guest, &state, "", "")
-	if err != nil || !handled || state.Awaiting != "guest_phone" || state.GuestName != "Мария" || tools.created.CommandID != "" {
+	if err != nil || !handled || state.Awaiting != "guest_phone" || state.GuestName != "Мария Ивановна Соколова" || tools.created.CommandID != "" {
 		t.Fatalf("expected phone step, got %+v, %v", state, err)
 	}
 	invalid, _ := localTurn(&state, "123")
@@ -213,7 +213,7 @@ func TestNewChatRequestCollectsContact(t *testing.T) {
 	}
 	phone, handled := localTurn(&state, "8 (900) 000-00-00")
 	_, err = h.execute(t.Context(), platform.Actor{}, "phone", phone, guest, &state, "", "")
-	if err != nil || !handled || state.GuestPhone != "+79000000000" || tools.created.CommandID != "phone" {
+	if err != nil || !handled || tools.created.CommandID != "phone" || tools.created.GuestPhone != "+79000000000" || tools.created.GuestName != "Мария Ивановна Соколова" {
 		t.Fatalf("request not submitted with contact, got %+v, %v", state, err)
 	}
 }

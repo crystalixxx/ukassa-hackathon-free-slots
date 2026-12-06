@@ -61,19 +61,20 @@ export function MonthCalendar({ selected, today, counts, pendingDays, onSelect }
         const count = counts.get(key) ?? 0
         const pending = pendingDays.has(key)
         const outside = d.getUTCMonth() !== month
+        const label = `${dayTitle(key)}. Занятий в расписании: ${count}${pending ? '. Есть незавершённая операция' : ''}`
         return <button type="button" key={key}
           className={['fs-calendar-day', outside && 'is-outside', key === today && 'is-today', key === selected && 'is-selected'].filter(Boolean).join(' ')}
           aria-pressed={key === selected} aria-current={key === today ? 'date' : undefined}
-          aria-label={`${dayTitle(key)}. Сеансов: ${count}${pending ? '. Есть незавершённая операция' : ''}`}
+          aria-label={label} title={label}
           onClick={() => onSelect(key)}>
           <span>{d.getUTCDate()}</span>
           <span className="fs-calendar-markers" aria-hidden="true">
-            {count > 0 && <span className="fs-calendar-count">{count}</span>}
+            {count > 0 && <span className="fs-calendar-count">{count}<span className="fs-calendar-unit"> зан.</span></span>}
             {pending && <span className="fs-calendar-pending">!</span>}
           </span>
         </button>
       })}
     </div>
-    <div className="fs-calendar-legend"><span><i /> Есть сеансы</span><span><b /> Сегодня</span></div>
+    <div className="fs-calendar-legend"><span><i /> Количество занятий за день</span><span><b /> Сегодня</span></div>
   </section>
 }

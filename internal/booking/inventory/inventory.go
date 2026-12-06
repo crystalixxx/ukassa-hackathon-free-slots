@@ -23,10 +23,12 @@ type Original struct {
 	Seats     int    `json:"seats"`
 }
 type Reservation struct {
-	BookingID string `json:"booking_id"`
-	GuestID   string `json:"guest_id"`
-	Seats     int    `json:"seats"`
-	Status    string `json:"status"`
+	BookingID    string `json:"booking_id"`
+	GuestID      string `json:"guest_id"`
+	Seats        int    `json:"seats"`
+	Status       string `json:"status"`
+	TotalMinor   int64  `json:"total_minor"`
+	DepositMinor int64  `json:"deposit_minor"`
 }
 type Session struct {
 	Price        int64         `json:"price_per_seat_minor"`
@@ -42,14 +44,14 @@ type Session struct {
 }
 
 func (i Inventory) Schedule(ctx context.Context, studio string) ([]Session, error) {
-	rows, err := i.DB.QueryContext(ctx, `SELECT s.id,s.starts_at,COALESCE(svc.display_name,s.service_id,''),COALESCE(s.price_per_seat,0),COALESCE(s.deposit_per_seat,0),s.published_seats,a.publishable,a.free,b.id,b.seats,b.guest_id,b.status,b.manual_guest_name
+	rows, err := i.DB.QueryContext(ctx, `SELECT s.id,s.starts_at,COALESCE(svc.display_name,s.service_id,''),COALESCE(s.price_per_seat,0),COALESCE(s.deposit_per_seat,0),s.published_seats,a.publishable,a.free,b.id,b.seats,b.guest_id,b.status,b.manual_guest_name,b.total_minor,b.deposit_minor
  FROM booking.sessions s JOIN booking.inventory_availability a ON a.id=s.id
  LEFT JOIN booking.services svc ON svc.studio_id=s.studio_id AND svc.id=s.service_id
  LEFT JOIN LATERAL (
-   SELECT ob.id,ob.seats,NULL::text AS guest_id,NULL::text AS status,ob.manual_guest_name
+   SELECT ob.id,ob.seats,NULL::text AS guest_id,NULL::text AS status,ob.manual_guest_name,NULL::bigint AS total_minor,NULL::bigint AS deposit_minor
    FROM booking.original_bookings ob WHERE ob.session_id=s.id AND NOT ob.canceled
    UNION ALL
-   SELECT o.booking_id,o.seats,r.guest_id,o.status,NULL::text
+   SELECT o.booking_id,o.seats,r.guest_id,o.status,NULL::text,o.total_minor,o.deposit_minor
    FROM booking.offers o JOIN booking.wait_requests r ON r.id=o.request_id
    WHERE o.session_id=s.id AND o.status IN ('held','confirmed')
  ) b ON true
@@ -62,8 +64,8 @@ func (i Inventory) Schedule(ctx context.Context, studio string) ([]Session, erro
 	for rows.Next() {
 		var s Session
 		var booking, guest, status, name sql.NullString
-		var seats sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.StartsAt, &s.ServiceName, &s.Price, &s.Deposit, &s.Published, &s.Publishable, &s.Free, &booking, &seats, &guest, &status, &name); err != nil {
+		var seats, total, deposit sql.NullInt64
+		if err := rows.Scan(&s.ID, &s.StartsAt, &s.ServiceName, &s.Price, &s.Deposit, &s.Published, &s.Publishable, &s.Free, &booking, &seats, &guest, &status, &name, &total, &deposit); err != nil {
 			return nil, err
 		}
 		if len(sessions) == 0 || sessions[len(sessions)-1].ID != s.ID {
@@ -75,6 +77,7 @@ func (i Inventory) Schedule(ctx context.Context, studio string) ([]Session, erro
 		if status.Valid {
 			last.Reservations = append(last.Reservations, Reservation{
 				BookingID: booking.String, GuestID: guest.String, Seats: int(seats.Int64), Status: status.String,
+				TotalMinor: total.Int64, DepositMinor: deposit.Int64,
 			})
 		} else if booking.Valid {
 			last.Bookings = append(last.Bookings, Original{BookingID: booking.String, Seats: int(seats.Int64), GuestName: name.String})

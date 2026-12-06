@@ -1,7 +1,7 @@
 import { useGuest } from '../../api/guestContext'
 import { useEffect, useRef, useState } from 'react'
 import type { components } from '../../api/schema'
-import { checked, date, money, problem, type Booking, type Quote } from '../../api/client'
+import { checked, date, groupAmount, money, problem, type Booking, type Quote } from '../../api/client'
 
 import { Icon } from '../studio/components/Icon'
 
@@ -118,17 +118,17 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone, servi
       </header>
       <div className="guest-booking-body">
         {offer && <>
-          <div className="guest-booking-term"><span>Количество мест</span><strong>{offer.seats}</strong></div>
-          <div className="guest-booking-term"><span>Общая стоимость</span><strong>{money(offer.total_minor)}</strong></div>
+          <div className="guest-booking-term"><span>Гостей</span><strong>{offer.seats}</strong></div>
+          <div className="guest-booking-term"><span>Стоимость за группу</span><strong>{groupAmount(offer.total_minor, offer.seats)}</strong></div>
         </>}
         {deposit !== undefined && <div className="guest-booking-term guest-booking-deposit">
-          <span>{confirmed && status?.invoice?.state === 'PAID' ? 'Предоплата внесена' : 'Предоплата'}</span><strong>{money(deposit)}</strong>
+          <span>{confirmed && status?.invoice?.state === 'PAID' ? 'Предоплата внесена' : 'Предоплата'}</span><strong>{deposit === 0 ? 'Без предоплаты' : offer ? groupAmount(deposit, offer.seats) : money(deposit)}</strong>
         </div>}
         {paymentStatus && !(confirmed && confirmationInChat) && <div className={'guest-payment-status' + (confirmed ? ' confirmed' : canceled ? ' canceled' : '')} role="status">
           <Icon name={confirmed ? 'check' : canceled ? 'close' : 'bookings'} size={16} />{paymentStatus}
         </div>}
         {offer && !id && active && !declined && <div className="guest-booking-actions">
-          <button onClick={accept} disabled={busy}>{offer.deposit_minor === 0 ? 'Забронировать без предоплаты' : 'Забронировать'}</button>
+          <button onClick={accept} disabled={busy}>{offer.deposit_minor === 0 ? 'Забронировать без предоплаты' : 'Забронировать с предоплатой ' + money(offer.deposit_minor)}</button>
           <button className="decline" type="button" onClick={decline} disabled={busy}>Отклонить дату</button>
         </div>}
         {!id && offerText && <p className="guest-offer-note">{offerText}{waiting && ' Ваша заявка остаётся в очереди.'}</p>}

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { studio, checked, problem, type Schedule } from '../../../api/client'
+import { studio, checked, groupAmount, problem, type Schedule } from '../../../api/client'
 
 const labels = {
   publish: 'Передать места FreeSlot',
@@ -154,6 +154,14 @@ export function SessionQuota({ session, busy, mutate }: Props) {
           max={mode === 'edit' ? maximum : session.free_seats} step="1" value={quantity} required
           disabled={busy} autoFocus={mode === 'edit'} onChange={e => setQuantity(e.target.value)} /></label>
       </div>
+      {mode === 'book' && Number.isSafeInteger(target) && target > 0 && target <= session.free_seats && (
+        <div aria-live="polite">
+          <p>Стоимость за группу: {groupAmount(session.price_per_seat_minor * target, target)}</p>
+          <p>{session.deposit_per_seat_minor
+            ? 'Из них предоплата: ' + groupAmount(session.deposit_per_seat_minor * target, target)
+            : 'Без предоплаты'}</p>
+        </div>
+      )}
       {mode === 'edit' && quantity.trim() && Number.isSafeInteger(target) && delta !== 0 &&
         <p>{delta > 0
           ? `Будет передано мест: ${delta}. Сначала заблокируйте их в основном расписании студии.`

@@ -38,6 +38,8 @@ type Preferences = inventory.Preferences
 type WaitRequest = inventory.WaitRequest
 
 type CreateWaitRequest struct {
+	GuestName   string      `json:"guest_name,omitempty"`
+	GuestPhone  string      `json:"guest_phone,omitempty"`
 	ThreadID    string      `json:"thread_id,omitempty"`
 	CommandID   string      `json:"command_id"`
 	Preferences Preferences `json:"preferences"`

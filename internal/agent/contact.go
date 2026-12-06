@@ -3,8 +3,8 @@ package agent
 import (
 	"regexp"
 	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"freeslot.local/app/internal/contact"
 )
 
 var phoneCandidate = regexp.MustCompile(`\+?[0-9(][0-9() .\-]{8,24}[0-9]`)
@@ -27,32 +27,16 @@ func localTurn(state *turnState, text string) (decision, bool) {
 			name = strings.TrimSpace(name[len("меня зовут "):])
 		}
 		name = strings.TrimRight(name, ".!")
-		size := utf8.RuneCountInString(name)
-		if size < 2 || size > 80 || strings.IndexFunc(name, func(r rune) bool {
-			return !unicode.IsLetter(r) && r != ' ' && r != '-' && r != '’' && r != '\''
-		}) >= 0 {
+		if !contact.ValidName(name) {
 			return decision{Action: "reply", Reply: "Напишите, пожалуйста, имя, которым к вам обращаться."}, true
 		}
 		state.GuestName = name
 	case "guest_phone":
-		number := phoneCandidate.FindString(text)
-		var digits strings.Builder
-		for _, r := range number {
-			if r >= '0' && r <= '9' {
-				digits.WriteRune(r)
-			}
-		}
-		phone := digits.String()
-		switch {
-		case len(phone) == 10 && !strings.HasPrefix(number, "+"):
-			phone = "7" + phone
-		case len(phone) == 11 && strings.HasPrefix(phone, "8") && !strings.HasPrefix(number, "+"):
-			phone = "7" + phone[1:]
-		case len(phone) >= 10 && len(phone) <= 15 && strings.HasPrefix(number, "+") && phone[0] != '0':
-		default:
+		phone := contact.Phone(phoneCandidate.FindString(text))
+		if phone == "" {
 			return decision{Action: "reply", Reply: "Проверьте номер. Например, +7 900 123-45-67."}, true
 		}
-		state.GuestPhone = "+" + phone
+		state.GuestPhone = phone
 	default:
 		return decision{}, false
 	}

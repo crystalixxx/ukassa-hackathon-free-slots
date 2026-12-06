@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
+	"freeslot.local/app/internal/contact"
 	"freeslot.local/app/internal/platform"
 )
 
@@ -28,6 +30,8 @@ type WaitRequest struct {
 	Preferences Preferences `json:"preferences"`
 }
 type changeRequest struct {
+	GuestName       string      `json:"guest_name,omitempty"`
+	GuestPhone      string      `json:"guest_phone,omitempty"`
 	ThreadID        string      `json:"thread_id,omitempty"`
 	CommandID       string      `json:"command_id"`
 	ExpectedVersion int         `json:"expected_version"`
@@ -143,6 +147,14 @@ func (i Inventory) saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor
 	}
 	result := WaitRequest{RequestID: id, Preferences: p}
 	if id == "" {
+		name := strings.TrimSpace(input.GuestName)
+		if input.GuestName != "" && !contact.ValidName(name) {
+			return nil, inputError("Укажите имя или ФИО гостя.")
+		}
+		phone := contact.Phone(input.GuestPhone)
+		if input.GuestPhone != "" && phone == "" {
+			return nil, inputError("Проверьте номер телефона. Например, +7 900 123-45-67.")
+		}
 		result.RequestID = rand.Text()
 		if input.ThreadID != "" {
 			if err := checkEditableActivity(ctx, tx, a, p.ServiceID); err != nil {
@@ -169,8 +181,8 @@ func (i Inventory) saveRequest(ctx context.Context, tx *sql.Tx, a platform.Actor
 				}
 			}
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO booking.wait_requests(id,studio_id,guest_id,preferences)
- VALUES($1,$2,$3,$4) RETURNING version`, result.RequestID, a.StudioID, a.GuestID, string(raw)).Scan(&result.Version)
+		err = tx.QueryRowContext(ctx, `INSERT INTO booking.wait_requests(id,studio_id,guest_id,preferences,guest_name,guest_phone)
+ VALUES($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,'')) RETURNING version`, result.RequestID, a.StudioID, a.GuestID, string(raw), name, phone).Scan(&result.Version)
 	} else {
 		var current int
 		var originalService string

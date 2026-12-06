@@ -567,6 +567,16 @@
                   "thread_id": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "guest_name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
+                  },
+                  "guest_phone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   }
                 },
                 "required": [
@@ -1602,13 +1612,25 @@
                                     "held",
                                     "confirmed"
                                   ]
+                                },
+                                "total_minor": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "Полная стоимость за всех гостей по условиям принятого предложения, в копейках."
+                                },
+                                "deposit_minor": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "Предоплата за всех гостей по условиям принятого предложения, в копейках."
                                 }
                               },
                               "required": [
                                 "booking_id",
                                 "guest_id",
                                 "seats",
-                                "status"
+                                "status",
+                                "total_minor",
+                                "deposit_minor"
                               ],
                               "additionalProperties": false
                             }
@@ -2753,6 +2775,16 @@
                   "thread_id": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "guest_name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80
+                  },
+                  "guest_phone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
                   }
                 },
                 "required": [
@@ -4466,6 +4498,12 @@
               "held",
               "confirmed"
             ]
+          },
+          "guest_name": {
+            "type": "string"
+          },
+          "guest_phone": {
+            "type": "string"
           }
         },
         "required": [

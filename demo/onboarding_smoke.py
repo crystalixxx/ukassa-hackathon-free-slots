@@ -63,10 +63,12 @@ def main():
     prefs = {"service_id": "watercolor", "group_size": 2, "budget_total_minor": 500000,
              "windows": [{"weekdays": [5], "earliest_local": "21:00"}]}
     call("/internal/wait-requests", method="POST", token=SERVICE, headers=actor,
-         body={"command_id": "join", "preferences": prefs})
+         body={"command_id": "join", "preferences": prefs,
+               "guest_name": "Мария Ивановна Соколова", "guest_phone": "8 (900) 000-00-00"})
     def waitlist():
         return call("/studio/waitlist", token=admin)["requests"]
     row, = waitlist()
+    assert row["guest_name"] == "Мария Ивановна Соколова" and row["guest_phone"] == "+79000000000"
     assert row["guest_id"] == GUEST_ID and row["preferences"] == prefs and row["status"] == "waiting"
     assert call("/studio/waitlist", token=other_admin)["requests"] == []
     call("/studio/waitlist", token=guest, expected=403)
@@ -117,8 +119,10 @@ def main():
     reserved_session, = call("/studio/schedule", token=admin)["sessions"]
     assert reserved_session["free_seats"] == 0 and reserved_session["bookings"] == []
     assert reserved_session["reservations"] == [{"booking_id": booking["booking_id"], "guest_id": GUEST_ID,
-                                                  "seats": 2, "status": "confirmed"}]
-    assert waitlist()[0]["status"] == "confirmed" and call("/guest/offers", token=guest)["offers"] == []
+                                                  "seats": 2, "status": "confirmed", "total_minor": 360000, "deposit_minor": 0}]
+    confirmed, = waitlist()
+    assert confirmed["status"] == "confirmed" and call("/guest/offers", token=guest)["offers"] == []
+    assert confirmed["guest_name"] == row["guest_name"] and confirmed["guest_phone"] == row["guest_phone"]
     call("/guest/bookings/" + booking["booking_id"], token=other_guest, expected=404)
     assert call("/guest/bookings/" + booking["booking_id"], token=guest) == booking
     assert call("/studio/schedule", token=other_admin)["sessions"] == [other_session]

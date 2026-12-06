@@ -230,7 +230,10 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 				reply.Text = "Укажите номер телефона для связи по заявке."
 				return reply, nil
 			}
-			req, err := h.tools.CreateWaitRequest(ctx, a, CreateWaitRequest{CommandID: id, ThreadID: threadID, Preferences: p})
+			req, err := h.tools.CreateWaitRequest(ctx, a, CreateWaitRequest{
+				CommandID: id, ThreadID: threadID, Preferences: p,
+				GuestName: state.GuestName, GuestPhone: state.GuestPhone,
+			})
 			if err != nil {
 				return reply, err
 			}
@@ -324,7 +327,8 @@ func (h chat) execute(ctx context.Context, a platform.Actor, id string, result d
 						when = instant.In(loc).Format("02.01 в 15:04")
 					}
 				}
-				reply.Text += fmt.Sprintf("\n%d. %s, %d мест, %d,%02d ₽ за всех.", i+1, when, option.Seats, option.TotalMinor/100, option.TotalMinor%100)
+				reply.Text += fmt.Sprintf("\n%d. %s, мест: %d. За группу %d,%02d ₽, из них предоплата %d,%02d ₽.", i+1, when, option.Seats,
+					option.TotalMinor/100, option.TotalMinor%100, option.DepositMinor/100, option.DepositMinor%100)
 			}
 			reply.Text += "\nНапишите номер варианта, если хотите выбрать его."
 		}

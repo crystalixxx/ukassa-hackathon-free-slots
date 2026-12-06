@@ -116,12 +116,12 @@ export function Schedule({
           <div className="fs-day-schedule">
             <div className="fs-day-heading">
               <h2>{dayTitle(activeDay)}</h2>
-              <span>Сеансов: {daySessions.length} · {zone}</span>
+              <span>Занятий в расписании: {daySessions.length} · {zone}</span>
             </div>
             {daySessions.length === 0 ? <section className="fs-panel">
               <div className="fs-empty">
                 <Icon name="calendar" size={28} />
-                <strong>На этот день нет сеансов</strong>
+                <strong>На этот день нет занятий</strong>
                 <p>Выберите другую дату в календаре.</p>
               </div>
             </section> : <div className="fs-schedule-list">
@@ -132,10 +132,9 @@ export function Schedule({
             >
               <div className="fs-panel-heading">
                 <div>
-                  <h2>{session.service_name || 'Занятие'}</h2>
-                  <p>{timeLabel(session.starts_at)}</p>
+                  <h2>{timeLabel(session.starts_at)} · {session.service_name || 'Занятие'}</h2>
                   {session.service_name && <p>{money(session.price_per_seat_minor)} за место ·
-                    {' '}{session.deposit_per_seat_minor ? `предоплата ${money(session.deposit_per_seat_minor)}` : 'без предоплаты'}</p>}
+                    {' '}{session.deposit_per_seat_minor ? `предоплата ${money(session.deposit_per_seat_minor)} за место` : 'без предоплаты'}</p>}
                   <p>Передано FreeSlot: {session.published_seats} · Можно выставить ещё: {session.publishable_seats}</p>
                 </div>
 
@@ -164,10 +163,7 @@ export function Schedule({
                 <SessionQuota session={session} busy={busy} mutate={mutate} />
               )}
               {session.bookings.length === 0 && reservations.length === 0 ? (
-                <div className="fs-empty">
-                  <Icon name="bookings" size={24} />
-                  <p>Нет активных бронирований</p>
-                </div>
+                <p className="fs-session-no-bookings">На это занятие пока никто не записан.</p>
               ) : (
                 <div className="fs-table-wrapper">
                   <table className="fs-table">
@@ -175,6 +171,8 @@ export function Schedule({
                       <tr>
                         <th>Бронирование</th>
                         <th>Количество мест</th>
+                        <th>Стоимость за группу</th>
+                        <th>Из них предоплата</th>
                         <th>Статус или действие</th>
                       </tr>
                     </thead>
@@ -187,6 +185,8 @@ export function Schedule({
                           </td>
 
                           <td>{booking.seats}</td>
+                          <td>{session.service_name ? money(session.price_per_seat_minor * booking.seats) : '—'}</td>
+                          <td>{session.service_name ? money(session.deposit_per_seat_minor * booking.seats) : '—'}</td>
 
                           <td>
                             <button
@@ -212,6 +212,8 @@ export function Schedule({
                         <tr key={'reservation-' + booking.booking_id}>
                           <td>{booking.guest_id}<br /><small>{booking.booking_id}</small></td>
                           <td>{booking.seats}</td>
+                          <td>{money(booking.total_minor)}</td>
+                          <td>{money(booking.deposit_minor)}</td>
                           <td>{booking.status === 'held' ? 'Ожидает предоплаты' : 'Подтверждена'}</td>
                         </tr>
                       ))}

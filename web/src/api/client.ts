@@ -57,6 +57,11 @@ export function money(minor: number): string {
     maximumFractionDigits: 2,
   }).format(minor / 100)
 }
+export function groupAmount(totalMinor: number, seats: number): string {
+  const total = money(totalMinor)
+  if (seats <= 1 || totalMinor === 0 || totalMinor % seats !== 0) return total
+  return `${seats} × ${money(totalMinor / seats)} = ${total}`
+}
 export const date = (value: string, timeZone = 'Europe/Moscow') =>
   new Intl.DateTimeFormat('ru-RU', {
     weekday: 'long',

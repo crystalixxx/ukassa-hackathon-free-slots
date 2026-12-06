@@ -247,7 +247,7 @@ func TestPostgresZeroDepositConfirmedOnAccept(t *testing.T) {
 	}
 	f.free(0)
 	sessions, err := f.inv.Schedule(t.Context(), f.actor.StudioID)
-	want := inventory.Reservation{BookingID: first.BookingID, GuestID: f.actor.GuestID, Seats: 2, Status: "confirmed"}
+	want := inventory.Reservation{BookingID: first.BookingID, GuestID: f.actor.GuestID, Seats: 2, Status: "confirmed", TotalMinor: q.TotalMinor, DepositMinor: q.DepositMinor}
 	if err != nil || len(sessions) == 0 || len(sessions[0].Reservations) != 1 || sessions[0].Reservations[0] != want {
 		t.Fatalf("confirmed seats missing from studio schedule: %+v, %v", sessions, err)
 	}
@@ -256,6 +256,35 @@ func TestPostgresZeroDepositConfirmedOnAccept(t *testing.T) {
 		f.eventCount("BookingConfirmed") != 1 || f.eventCount("CheckoutAuthorized") != 0 {
 		t.Fatalf("incorrect zero-deposit result: %+v, %v", report, err)
 	}
+}
+
+func TestStudioShowsAcceptedGroupPriceAndDeposit(t *testing.T) {
+	f := newFixture(t)
+	f.exec("UPDATE booking.sessions SET price_per_seat=250010, deposit_per_seat=50005, capacity=3, published_seats=3 WHERE id=$1", f.sat)
+	p := preferences()
+	p.GroupSize, p.BudgetTotalMinor = 3, 800000
+	p.Windows = []inventory.Window{{Weekdays: []int{6}, EarliestLocal: "00:00"}}
+	f.wait(f.actor.GuestID, p)
+	q := f.only(f.actor.GuestID)
+	if q.Seats != 3 || q.TotalMinor != 750030 || q.DepositMinor != 150015 {
+		t.Fatal(q)
+	}
+	var b checkout.BookingStatus
+	f.call(f.actor, "POST", "/guest/offers/"+q.OfferID+"/accept", checkout.AcceptRequest{CommandID: "book", ExpectedVersion: q.Version}, 200, &b)
+	f.exec("UPDATE booking.sessions SET price_per_seat=300000, deposit_per_seat=70000 WHERE id=$1", f.sat)
+	schedule, err := f.inv.Schedule(t.Context(), f.actor.StudioID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range schedule {
+		if s.ID == f.sat && len(s.Reservations) == 1 {
+			r := s.Reservations[0]
+			if r.BookingID == b.BookingID && r.TotalMinor == q.TotalMinor && r.DepositMinor == q.DepositMinor {
+				return
+			}
+		}
+	}
+	t.Fatalf("schedule lost the accepted group amounts: %+v", schedule)
 }
 
 func TestPostgresPatchReconcilesOpenOffer(t *testing.T) {
