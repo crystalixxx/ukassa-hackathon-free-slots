@@ -584,6 +584,8 @@ export interface components {
             role?: "guest" | "agent";
         } & (unknown & unknown & unknown);
         Window: {
+            /** Format: date */
+            local_date?: string;
             weekdays: number[];
             earliest_local: string;
         };

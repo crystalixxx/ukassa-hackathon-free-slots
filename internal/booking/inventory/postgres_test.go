@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -66,6 +69,7 @@ func newFixture(t *testing.T) *fixture {
 			"DELETE FROM booking.wait_requests WHERE studio_id=$1",
 			"DELETE FROM booking.sessions WHERE studio_id=$1",
 			"DELETE FROM booking.services WHERE studio_id=$1",
+			"DELETE FROM booking.access_sessions WHERE studio_id=$1",
 			"DELETE FROM booking.inventory_studios WHERE id=$1",
 		} {
 			if _, err := db.Exec(query, studio); err != nil {
@@ -554,20 +558,29 @@ func TestPostgresConcurrentSwitchToLastSeats(t *testing.T) {
 		response *httptest.ResponseRecorder
 	}
 	done := make(chan result, 2)
+	start := make(chan struct{})
 	for _, a := range attempts {
-		go func() { done <- result{a, serve(f.mux, a.actor, "POST", "/internal/tools/switch_offer", a.body)} }()
+		go func() {
+			<-start
+			done <- result{a, serve(f.mux, a.actor, "POST", "/internal/tools/switch_offer", a.body)}
+		}()
 	}
+	close(start)
 	winners := 0
+	var winner, loser platform.Actor
+	var winningOffer inventory.Quote
 	for range 2 {
 		r := <-done
 		current := f.only(r.actor.GuestID)
 		switch r.response.Code {
 		case 200:
 			winners++
+			winner, winningOffer = r.actor, current
 			if current.SessionID != f.sat {
 				t.Fatal("winner missing Saturday")
 			}
 		case 409:
+			loser = r.actor
 			if current != r.offer || !strings.Contains(r.response.Body.String(), "places_unavailable") {
 				t.Fatalf("loser lost Friday: %s", r.response.Body)
 			}
@@ -577,6 +590,44 @@ func TestPostgresConcurrentSwitchToLastSeats(t *testing.T) {
 	}
 	if winners != 1 {
 		t.Fatalf("switch winners: %d", winners)
+	}
+
+	// Both authenticated guests attempt to accept the only Saturday offer.
+	path := "/guest/offers/" + winningOffer.OfferID + "/accept"
+	start = make(chan struct{})
+	accepted := make(chan *httptest.ResponseRecorder, 1)
+	rejected := make(chan *httptest.ResponseRecorder, 1)
+	session := func(actor platform.Actor) string {
+		key := make([]byte, 32)
+		rand.Read(key)
+		token := hex.EncodeToString(key)
+		digest := sha256.Sum256([]byte(token))
+		f.exec("INSERT INTO booking.access_sessions(token_hash,studio_id,role,guest_id) VALUES($1,$2,'guest',$3)",
+			digest[:], actor.StudioID, actor.GuestID)
+		return token
+	}
+	tryAccept := func(token string, result chan<- *httptest.ResponseRecorder) {
+		<-start
+		r := httptest.NewRequest("POST", path, strings.NewReader(fmt.Sprintf(
+			`{"command_id":"accept-saturday","expected_version":%d}`, winningOffer.Version)))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, r)
+		result <- w
+	}
+	go tryAccept(session(winner), accepted)
+	go tryAccept(session(loser), rejected)
+	close(start)
+	a, b := <-accepted, <-rejected
+	if a.Code != 200 || b.Code != 404 {
+		t.Fatalf("accept: winner %d %s, loser %d %s", a.Code, a.Body, b.Code, b.Body)
+	}
+	if f.eventCount("CheckoutAuthorized") != 1 {
+		t.Fatal("expected exactly one checkout authorization")
+	}
+	var free int
+	if err := f.inv.DB.QueryRow("SELECT free FROM booking.inventory_availability WHERE id=$1", f.sat).Scan(&free); err != nil || free != 0 {
+		t.Fatalf("Saturday free seats: %d, error: %v", free, err)
 	}
 }
 
