@@ -72,6 +72,9 @@ func ServeWithWriteTimeout(ctx context.Context, addr string, handler http.Handle
 
 func Mux(db *sql.DB) *http.ServeMux {
 	mux := http.NewServeMux()
+	if Env("METRICS_ENABLED", "false") == "true" {
+		mux.HandleFunc("GET /metrics", Metrics(db, false))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
