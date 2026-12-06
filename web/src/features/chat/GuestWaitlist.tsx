@@ -3,6 +3,8 @@ import { useRef, useState, type FormEvent } from 'react'
 import { checked, money, problem } from '../../api/client'
 import type { components } from '../../api/schema'
 
+import { Icon } from '../studio/components/Icon'
+
 type Request = components['schemas']['WaitRequest']
 type Preferences = components['schemas']['Preferences']
 type Queue = components['schemas']['GuestWaitlist']
@@ -266,6 +268,7 @@ export function GuestWaitlist({
   const request = queue.requests.find((r) => r.request_id === thread.request_id)
   const [editing, setEditing] = useState(manual)
   const [leaving, setLeaving] = useState(false)
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const key = useRef<string | null>(null)
@@ -280,6 +283,7 @@ export function GuestWaitlist({
         }),
       )
       setLeaving(false)
+      setNotice('Заявка закрыта.')
       refresh()
     } catch (e) {
       setError(problem(e))
@@ -287,20 +291,25 @@ export function GuestWaitlist({
       setBusy(false)
     }
   }
-  if (thread.status !== 'draft' && !request) return null
+  if (thread.status !== 'draft' && !request) return notice && thread.status === 'closed' ? <p role="status">{notice}</p> : null
   return (
     <section className="guest-queue" aria-label="Условия заявки">
       {request && (
-        <div>
-          <strong>
-            В очереди · {queue.services.find((s) => s.service_id === thread.service_id)?.name}
-          </strong>
-          <p>
-            Гостей: {request.preferences.group_size} · {budgetText(request.preferences)}
-          </p>
+        <div className="guest-request">
+          <div className="guest-request-status"><i />{queue.offer_states.some(
+            offer => offer.request_id === thread.request_id && offer.status === 'open',
+          ) ? 'Есть предложение' : 'В очереди'}</div>
+          <h3>{queue.services.find(s => s.service_id === thread.service_id)?.name}</h3>
+          <div className="guest-request-detail"><Icon name="users" size={18} /><span>Гостей: {request.preferences.group_size}</span></div>
           {request.preferences.windows.map((w, i) => (
-            <p key={i}>{timeText(w)}</p>
+            <div className="guest-request-detail" key={i}>
+              <Icon name="calendar" size={18} /><span>{timeText(w)} · {queue.timezone === 'Europe/Moscow' ? 'МСК' : queue.timezone}</span>
+            </div>
           ))}
+          <div className="guest-request-budget">
+            <span>Общий бюджет</span>
+            <strong>{request.preferences.budget_unlimited ? 'Без ограничения' : money(request.preferences.budget_total_minor)}</strong>
+          </div>
         </div>
       )}
       {editing || (thread.status === 'draft' && chatAvailable === false) ? (
@@ -309,13 +318,14 @@ export function GuestWaitlist({
           thread={thread}
           request={request}
           onSave={() => {
+            setNotice(request ? 'Пожелания сохранены.' : 'Заявка сохранена. Предложение появится в чате.')
             setEditing(false)
             refresh()
           }}
           onClose={() => setEditing(false)}
         />
       ) : (
-        <button className="decline" onClick={() => setEditing(true)}>
+        <button className="decline guest-edit-request" onClick={() => {setNotice(''); setEditing(true)}}>
           {request ? 'Изменить пожелания' : 'Заполнить форму'}
         </button>
       )}
@@ -332,10 +342,11 @@ export function GuestWaitlist({
           </div>
         </div>
       ) : (
-        <button className="decline" onClick={() => setLeaving(true)}>
+        <button className="decline guest-leave" onClick={() => {setNotice(''); setLeaving(true)}}>
           Закрыть заявку
         </button>
       )}
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </section>
   )
