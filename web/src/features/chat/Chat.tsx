@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { guest, checked, problem, date, money, type Message } from '../../api/client'
 import type { components } from '../../api/schema'
 import { CheckoutCard } from '../checkout/CheckoutCard'
@@ -32,13 +32,22 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
     setAway(false)
   }
 
-  useEffect(() => {
+  // Follow incoming messages immediately after React commits them, before paint.
+  // ResizeObserver also handles asynchronous checkout updates and composer resizing.
+  useLayoutEffect(() => {
+    const el = history.current
+    if (pinned.current && el) el.scrollTop = el.scrollHeight
+  }, [messages, loading, chatAvailable, readError, sendError, queue, accepted])
+
+  useLayoutEffect(() => {
+    const el = history.current
     const content = historyContent.current
-    if (!content) return
+    if (!el || !content) return
     const observer = new ResizeObserver(() => {
-      if (pinned.current && history.current) history.current.scrollTop = history.current.scrollHeight
+      if (pinned.current) el.scrollTop = el.scrollHeight
     })
     observer.observe(content)
+    observer.observe(el)
     return () => observer.disconnect()
   }, [])
 
@@ -183,6 +192,7 @@ export function Chat({ timezone = 'Europe/Moscow', studioName }: { timezone?: st
         serviceName={offer ? serviceNames[offer.offer_id] : undefined}
         waiting={offer ? queue?.requests.some(r => r.request_id === offerState?.request_id) : false}
         onAccepted={(offerId, bookingId) => {
+          scrollBottom()
           setAccepted(previous => ({ ...previous, [offerId]: bookingId }))
           setRefreshKey(k => k + 1)
         }} />)
