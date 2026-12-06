@@ -444,7 +444,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "up",
+          "expr": "sum(up)",
           "instant": true,
           "range": false
         }
@@ -482,7 +482,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(freeslot_operation_total{operation=\"llm\"}[$__range]))",
+          "expr": "sum(increase(freeslot_operation_total{operation=\"llm\"}[$__range])) or vector(0)",
           "instant": true,
           "range": false
         }
@@ -520,7 +520,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(freeslot_operation_total{operation=~\"mcp_.*\"}[$__range]))",
+          "expr": "sum(increase(freeslot_operation_total{operation=~\"mcp_.*\"}[$__range])) or vector(0)",
           "instant": true,
           "range": false
         }
@@ -558,7 +558,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(freeslot_operation_total{outcome=\"error\"}[$__range]))",
+          "expr": "sum(increase(freeslot_operation_total{outcome=\"error\"}[$__range])) or vector(0)",
           "instant": true,
           "range": false
         }
