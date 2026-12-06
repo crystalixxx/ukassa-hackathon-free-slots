@@ -2,15 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { components } from '../../api/schema'
 import { guest, checked, date, money, problem, type Booking, type Quote } from '../../api/client'
 
+import { Icon } from '../studio/components/Icon'
+
 interface Props {
   offer?: Quote
   bookingId?: string
   state?: components['schemas']['GuestOfferState']
   waiting?: boolean
   timezone: string
+  serviceName?: string
+  onAccepted?: (offerId: string, bookingId: string) => void
 }
 
-export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Props) {
+export function CheckoutCard({ offer, bookingId, state, waiting, timezone, serviceName, onAccepted }: Props) {
   const [acceptedId, setId] = useState<string>()
   const id = bookingId ?? acceptedId ?? state?.booking_id
   const active = state?.status === 'open'
@@ -68,6 +72,7 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Pro
       )
       setStatus(data)
       setId(data.booking_id)
+      onAccepted?.(offer.offer_id, data.booking_id)
     } catch (e) {
       setError(problem(e))
     } finally {
@@ -91,46 +96,45 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone }: Pro
       setBusy(false)
     }
   }
+  const paymentUrl = status?.status === 'AWAITING_PAYMENT' &&
+    status.invoice?.state === 'PENDING' && status.invoice.url?.startsWith('https://')
+    ? status.invoice.url : undefined
+  const deposit = status?.invoice?.amount_minor ?? offer?.deposit_minor
+  const confirmed = status?.status === 'CONFIRMED'
+  const canceled = status?.status === 'CANCELED'
+  const paymentStatus = confirmed ? 'Бронь подтверждена' : canceled ? 'Бронь отменена' :
+    status?.invoice?.state === 'REVIEW' ? 'Проверяем платёж' :
+    status?.invoice?.state === 'PENDING' ? 'Ожидаем оплату' :
+    status?.status === 'AWAITING_PAYMENT' ? 'Готовим счёт' : id ? 'Загружаем бронирование…' : ''
+
   return (
-    <div className="offer">
-      {offer && (
-        <>
-          <strong>{date(offer.starts_at, timezone)} ({timezone})</strong>
-          <p>
-            Мест: {offer.seats} · {money(offer.total_minor)} за группу
-          </p>
-          {!id && active && !declined && (<div className="offer-actions">
-            <button onClick={accept} disabled={busy}>
-              {offer.deposit_minor === 0 ? 'Забронировать без предоплаты' : `Забронировать за ${money(offer.deposit_minor)} предоплаты`}
-            </button>
-            <button className="decline" type="button" onClick={decline} disabled={busy}>Отклонить дату</button>
-          </div>)}
-          {!id && offerText && <p>{offerText}{waiting && ' Ваша заявка остаётся в очереди.'}</p>}
-        </>
-      )}
-      {status && (
-        <p>
-          {status.status === 'CONFIRMED'
-            ? 'Бронь подтверждена'
-            : status.status === 'CANCELED'
-              ? 'Бронь отменена'
-              : status.invoice?.state === 'REVIEW'
-                ? 'Проверяем платёж'
-                : 'Ожидаем оплату'}
-        </p>
-      )}
-      {status?.status === 'AWAITING_PAYMENT' &&
-        status.invoice?.state === 'PENDING' &&
-        status.invoice.url?.startsWith('https://') && (
-          <a href={status.invoice.url} target="_blank" rel="noreferrer">
-            Оплатить {money(status.invoice.amount_minor)}
-          </a>
-        )}
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-    </div>
+    <section className="guest-booking" aria-label="Бронирование">
+      <header className="guest-booking-heading">
+        <h3>{serviceName || (id ? 'Бронирование' : 'Предложение на занятие')}</h3>
+        {offer && <p>{date(offer.starts_at, timezone)} · {timezone === 'Europe/Moscow' ? 'МСК' : timezone}</p>}
+      </header>
+      <div className="guest-booking-body">
+        {offer && <>
+          <div className="guest-booking-term"><span>Количество мест</span><strong>{offer.seats}</strong></div>
+          <div className="guest-booking-term"><span>Общая стоимость</span><strong>{money(offer.total_minor)}</strong></div>
+        </>}
+        {deposit !== undefined && <div className="guest-booking-term guest-booking-deposit">
+          <span>{confirmed && status?.invoice?.state === 'PAID' ? 'Предоплата внесена' : 'Предоплата'}</span><strong>{money(deposit)}</strong>
+        </div>}
+        {paymentStatus && <div className={'guest-payment-status' + (confirmed ? ' confirmed' : canceled ? ' canceled' : '')} role="status">
+          <Icon name={confirmed ? 'check' : canceled ? 'close' : 'bookings'} size={16} />{paymentStatus}
+        </div>}
+        {offer && !id && active && !declined && <div className="guest-booking-actions">
+          <button onClick={accept} disabled={busy}>{offer.deposit_minor === 0 ? 'Забронировать без предоплаты' : 'Забронировать'}</button>
+          <button className="decline" type="button" onClick={decline} disabled={busy}>Отклонить дату</button>
+        </div>}
+        {!id && offerText && <p className="guest-offer-note">{offerText}{waiting && ' Ваша заявка остаётся в очереди.'}</p>}
+        {paymentUrl && status?.invoice && <>
+          <a className="guest-pay-button" href={paymentUrl} target="_blank" rel="noreferrer"><Icon name="card" size={18} />Оплатить {money(status.invoice.amount_minor)}</a>
+          <p className="guest-payment-provider">Оплата через <strong>ЮKassa</strong></p>
+        </>}
+        {error && <p role="alert" className="error">{error}</p>}
+      </div>
+    </section>
   )
 }
