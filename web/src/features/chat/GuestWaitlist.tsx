@@ -22,7 +22,7 @@ function RequestForm({ queue, request, onSave, onClose }: {
   const [service, setService] = useState(prior?.service_id ?? queue.services[0]?.service_id ?? '')
   const [size, setSize] = useState(String(prior?.group_size ?? 1))
   const [budget, setBudget] = useState(prior ? String(prior.budget_total_minor / 100) : '')
-  const [windows, setWindows] = useState<Preferences['windows']>(prior?.windows ?? [{ weekdays: [], earliest_local: '00:00' }])
+  const [windows, setWindows] = useState<Preferences['windows']>(prior?.windows ?? [{ weekdays: [], earliest_local: '' }])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const retry = useRef<{ body: string; key: string } | null>(null)
@@ -61,17 +61,26 @@ function RequestForm({ queue, request, onSave, onClose }: {
       </div>
       {windows.map((w, index) => <fieldset key={index}>
         <legend>Дни и время ({queue.timezone})</legend>
-        <div className="guest-days">{days.map((day, i) => <label key={day}>
+        <label>Конкретная дата
+          <input type="date" value={w.local_date ?? ''} onChange={e => {
+            const local_date = e.target.value
+            const day = local_date ? (new Date(local_date + 'T00:00:00Z').getUTCDay() + 6) % 7 + 1 : 0
+            setWindows(windows.map((row, j) => j === index
+              ? { ...row, local_date: local_date || undefined, weekdays: day ? [day] : [] }
+              : row))
+          }} />
+        </label>
+        {!w.local_date && <div className="guest-days">{days.map((day, i) => <label key={day}>
           <input type="checkbox" checked={w.weekdays.includes(i+1)} onChange={e => {
             const weekdays = e.target.checked ? [...w.weekdays, i+1].sort() : w.weekdays.filter(d => d !== i+1)
             setWindows(windows.map((row, j) => j === index ? { ...w, weekdays } : row))
           }} />{day}
-        </label>)}</div>
+        </label>)}</div>}
         <label>Начало не раньше<input type="time" required value={w.earliest_local} onChange={e =>
           setWindows(windows.map((row, j) => j === index ? { ...w, earliest_local:e.target.value } : row))} /></label>
         {windows.length > 1 && <button className="decline" type="button" onClick={() => setWindows(windows.filter((_, j) => j !== index))}>Убрать время</button>}
       </fieldset>)}
-      {windows.length < 14 && <button className="decline" type="button" onClick={() => setWindows([...windows, { weekdays: [], earliest_local:'00:00' }])}>Ещё дни и время</button>}
+      {windows.length < 14 && <button className="decline" type="button" onClick={() => setWindows([...windows, { weekdays: [], earliest_local:'' }])}>Ещё дни и время</button>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="offer-actions">
         <button type="submit">{busy ? 'Сохраняем…' : request ? 'Сохранить пожелания' : 'Встать в очередь'}</button>
@@ -114,7 +123,7 @@ export function GuestWaitlist({ queue, chatAvailable, refresh }: {
     {queue.requests.map(req => <div key={req.request_id}>
       <strong>В очереди · {queue.services.find(s => s.service_id === req.preferences.service_id)?.name}</strong>
       <p>Гостей: {req.preferences.group_size} · до {money(req.preferences.budget_total_minor)} за группу</p>
-      {req.preferences.windows.map((w,i) => <p key={i}>{w.weekdays.map(d => days[d-1]).join(', ')} с {w.earliest_local} ({queue.timezone})</p>)}
+      {req.preferences.windows.map((w,i) => <p key={i}>{w.local_date || w.weekdays.map(d => days[d-1]).join(', ')} с {w.earliest_local} ({queue.timezone})</p>)}
       <button type="button" className="decline" onClick={() => {setNotice(undefined);setEditing(req)}}>Изменить пожелания</button>
     </div>)}
     {showForm && queue.services.length > 0 ? <RequestForm key={typeof editing === 'object' ? editing.request_id + ':' + editing.version : 'new'}

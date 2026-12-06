@@ -3382,6 +3382,10 @@
       "Window": {
         "type": "object",
         "properties": {
+          "local_date": {
+            "type": "string",
+            "format": "date"
+          },
           "weekdays": {
             "type": "array",
             "items": {

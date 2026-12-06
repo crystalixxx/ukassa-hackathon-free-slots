@@ -181,3 +181,46 @@ button {
 .guest-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; }
 .guest-days { display: flex; flex-wrap: wrap; gap: 10px; }
 .guest-days label { display: inline-flex; align-items: center; }
+
+
+.chat-notice {
+  position: fixed;
+  z-index: 10;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 12px;
+  border: 1px solid var(--fs-border);
+  border-radius: var(--fs-radius-lg);
+  background: var(--fs-surface);
+  box-shadow: var(--fs-shadow-md);
+}
+
+.chat-notice [role="status"] {
+  font-weight: 600;
+}
+
+.chat-notice button {
+  padding: 6px 9px;
+  border-radius: var(--fs-radius-sm);
+}
+
+.chat .compose textarea {
+  max-height: min(35dvh, 220px);
+  resize: none;
+}
+
+.bubble.booking-confirmation {
+  border: 1px solid var(--fs-primary);
+  background: var(--fs-primary-soft);
+}
+
+.booking-confirmation strong {
+  display: block;
+  margin-top: 4px;
+}

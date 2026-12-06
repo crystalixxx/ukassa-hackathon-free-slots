@@ -11,6 +11,7 @@ import (
 )
 
 type Window struct {
+	LocalDate     string `json:"local_date,omitempty"`
 	Weekdays      []int  `json:"weekdays"`
 	EarliestLocal string `json:"earliest_local"`
 }

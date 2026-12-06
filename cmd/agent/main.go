@@ -25,11 +25,11 @@ func main() {
 			APIKey:  key,
 			BaseURL: platform.Env("LLM_BASE_URL", "https://api.aitunnel.ru/v1"),
 			Name:    platform.Env("LLM_MODEL", "deepseek-v4.1-flash-1017"),
-			HTTP:    &http.Client{Timeout: 35 * time.Second},
+			HTTP:    &http.Client{Timeout: 45 * time.Second},
 		}
 	}
 	agent.Register(mux, db, booking, booking.GuestSession, model)
-	if err := platform.ServeWithWriteTimeout(ctx, platform.Env("AGENT_ADDR", "127.0.0.1:8082"), mux, 55*time.Second); err != nil {
+	if err := platform.ServeWithWriteTimeout(ctx, platform.Env("AGENT_ADDR", "127.0.0.1:8082"), mux, 65*time.Second); err != nil {
 		log.Fatal(err)
 	}
 }

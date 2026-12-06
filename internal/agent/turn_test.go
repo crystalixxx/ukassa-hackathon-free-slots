@@ -57,7 +57,7 @@ func TestTurnKeepsDraftWhileClarifyingBudget(t *testing.T) {
 	tools := &turnTools{}
 	h := chat{tools: tools}
 	guest := GuestContext{Services: []inventory.Service{{ServiceID: "wheel"}}}
-	var state turnState
+	state := turnState{GuestName: "Тест", GuestPhone: "+79000000000"}
 	reply, err := h.execute(context.Background(), platform.Actor{}, "first", decision{
 		Action: "draft", Patch: draft{ServiceID: "wheel", GroupSize: 2, BudgetMinor: 300000,
 			Windows: []Window{{Weekdays: []int{5}, EarliestLocal: "19:00"}}},
@@ -66,9 +66,11 @@ func TestTurnKeepsDraftWhileClarifyingBudget(t *testing.T) {
 		!strings.Contains(reply.Text, "бюджет") {
 		t.Fatalf("first turn: %+v, %+v, %v", reply, state, err)
 	}
-	reply, err = h.execute(context.Background(), platform.Actor{}, "second", decision{
-		Action: "draft", Patch: draft{BudgetScope: "per_person"},
-	}, guest, &state, "")
+	clarification, handled := localTurn(&state, "На одного человека.")
+	if !handled {
+		t.Fatal("budget clarification should be handled locally")
+	}
+	reply, err = h.execute(context.Background(), platform.Actor{}, "second", clarification, guest, &state, "")
 	p := tools.created.Preferences
 	if err != nil || !strings.Contains(reply.Text, "без предоплаты") || state.RequestID != "request-1" || p.BudgetTotalMinor != 600000 ||
 		p.ServiceID != "wheel" || p.GroupSize != 2 || len(p.Windows) != 1 {
@@ -83,7 +85,7 @@ func TestSearchFiltersPriceWithoutReplacingOffer(t *testing.T) {
 		guest := GuestContext{Offers: []inventory.Quote{{OfferID: "friday", Seats: 2}}}
 		var state turnState
 		reply, err := h.execute(context.Background(), platform.Actor{}, "search", decision{
-			Action: "search", BudgetTotalMinor: 550000,
+			Action: "search", BudgetTotalMinor: 550000, SearchTime: "16:00",
 			Window: Window{Weekdays: []int{6}, EarliestLocal: "16:00"},
 		}, guest, &state, "")
 		if err != nil || tools.search.OfferID != "friday" || state.Offer.OfferID != "friday" ||
@@ -105,6 +107,7 @@ func TestReturningGuestStartsFreshDraft(t *testing.T) {
 	}
 	guest := GuestContext{Services: []inventory.Service{{ServiceID: "wheel"}}}
 	state := previous.editableDraft(guest.Requests)
+	state.GuestName, state.GuestPhone = "Тест", "+79000000000"
 	_, err := h.execute(t.Context(), platform.Actor{}, "next", decision{Action: "draft", Patch: draft{
 		ServiceID: "wheel", GroupSize: 3, Windows: []Window{{Weekdays: []int{5}, EarliestLocal: "19:00"}},
 	}}, guest, &state, "")
@@ -141,5 +144,90 @@ func TestDraftUsesLatestFormPreferences(t *testing.T) {
 		if next.RequestID != "r" || next.RequestVersion != 3 || next.Draft.GroupSize != 2 || next.Draft.BudgetScope != "total" {
 			t.Fatal(next)
 		}
+	}
+}
+
+func TestAlternativeWithoutTimeDoesNotInheritRequestTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, explicit string
+		keep           bool
+		want           string
+	}{
+		{"missing time", "", false, ""},
+		{"all day", "00:00", false, "00:00"},
+		{"explicit time", "16:00", false, "16:00"},
+		{"explicitly keep original time", "", true, "19:00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := &turnTools{}
+			h := chat{tools: tools}
+			state := turnState{Draft: draft{Windows: windowList{{Weekdays: []int{5}, EarliestLocal: "19:00"}}}}
+			guest := GuestContext{Offers: []inventory.Quote{{OfferID: "friday", Seats: 2}}}
+			_, err := h.execute(t.Context(), platform.Actor{}, "search", decision{Action: "search",
+				Window: Window{Weekdays: []int{6}, EarliestLocal: "19:00"}, SearchTime: tc.explicit,
+				KeepOriginalTime: tc.keep, AnyTime: tc.explicit == "00:00"}, guest, &state, "")
+			if err != nil || tools.search.Window.EarliestLocal != tc.want {
+				t.Fatalf("search used %+v, want %s, error %v", tools.search.Window, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestDraftAsksForTimeBeforeCreatingRequest(t *testing.T) {
+	tools := &turnTools{}
+	h := chat{tools: tools}
+	state := turnState{GuestName: "Тест", GuestPhone: "+79000000000"}
+	guest := GuestContext{Services: []inventory.Service{{ServiceID: "wheel"}}}
+	d := draft{ServiceID: "wheel", GroupSize: 2, BudgetMinor: 300000, BudgetScope: "total",
+		Windows: windowList{{Weekdays: []int{6}, LocalDate: "2026-12-12", EarliestLocal: "00:00"}}}
+	reply, err := h.execute(t.Context(), platform.Actor{}, "day", decision{Action: "draft", Patch: d}, guest, &state, "")
+	if err != nil || state.Awaiting != "windows" || tools.created.CommandID != "" || state.Draft.GroupSize != 2 ||
+		state.Draft.Windows[0].LocalDate != "2026-12-12" || !strings.Contains(reply.Text, "С какого времени") {
+		t.Fatalf("draft: %+v, reply: %+v, error: %v", state, reply, err)
+	}
+	d.Windows[0].EarliestLocal = "17:00"
+	_, err = h.execute(t.Context(), platform.Actor{}, "time", decision{Action: "draft", Patch: draft{Windows: d.Windows}}, guest, &state, "")
+	if err != nil || tools.created.Preferences.Windows[0].EarliestLocal != "17:00" {
+		t.Fatalf("saved: %+v, error: %v", tools.created, err)
+	}
+}
+
+func TestNewChatRequestCollectsContact(t *testing.T) {
+	tools := &turnTools{}
+	h := chat{tools: tools}
+	state := turnState{Draft: draft{ServiceID: "wheel", GroupSize: 2, BudgetMinor: 300000, BudgetScope: "total",
+		Windows: windowList{{Weekdays: []int{5}, EarliestLocal: "19:00"}}}}
+	guest := GuestContext{}
+	_, err := h.execute(t.Context(), platform.Actor{}, "details", decision{Action: "draft"}, guest, &state, "")
+	if err != nil || state.Awaiting != "guest_name" || tools.created.CommandID != "" {
+		t.Fatalf("expected name step, got %+v, %v", state, err)
+	}
+	name, handled := localTurn(&state, "Меня зовут Мария")
+	_, err = h.execute(t.Context(), platform.Actor{}, "name", name, guest, &state, "")
+	if err != nil || !handled || state.Awaiting != "guest_phone" || state.GuestName != "Мария" || tools.created.CommandID != "" {
+		t.Fatalf("expected phone step, got %+v, %v", state, err)
+	}
+	invalid, _ := localTurn(&state, "123")
+	if invalid.Action != "reply" || state.GuestPhone != "" {
+		t.Fatal("accepted an invalid phone")
+	}
+	phone, handled := localTurn(&state, "8 (900) 000-00-00")
+	_, err = h.execute(t.Context(), platform.Actor{}, "phone", phone, guest, &state, "")
+	if err != nil || !handled || state.GuestPhone != "+79000000000" || tools.created.CommandID != "phone" {
+		t.Fatalf("request not submitted with contact, got %+v, %v", state, err)
+	}
+}
+
+func TestSoloGuestBudgetDoesNotNeedScope(t *testing.T) {
+	tools := &turnTools{}
+	h := chat{tools: tools}
+	guest := GuestContext{Services: []inventory.Service{{ServiceID: "wheel"}}}
+	var state turnState
+	_, err := h.execute(t.Context(), platform.Actor{}, "solo", decision{Action: "draft", Patch: draft{
+		ServiceID: "wheel", GroupSize: 1, BudgetMinor: 300000,
+		Windows: windowList{{Weekdays: []int{5}, EarliestLocal: "19:00"}},
+	}}, guest, &state, "")
+	if err != nil || state.Awaiting != "guest_name" || state.Draft.BudgetScope != "total" {
+		t.Fatalf("solo draft: %+v, error: %v", state, err)
 	}
 }
