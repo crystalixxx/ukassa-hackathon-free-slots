@@ -1,3 +1,4 @@
+import { randomId } from '../../api/randomId'
 import { useGuest } from '../../api/guestContext'
 import { useRef, useState, type FormEvent } from 'react'
 import { checked, money, problem } from '../../api/client'
@@ -67,7 +68,7 @@ function RequestForm({
     }
     const contact = { guest_name: name.trim(), guest_phone: phone.trim() }
     const body = JSON.stringify({ preferences, ...(!request && contact) })
-    if (retry.current?.body !== body) retry.current = { body, key: crypto.randomUUID() }
+    if (retry.current?.body !== body) retry.current = { body, key: randomId() }
     const command_id = retry.current.key
     setBusy(true)
     setError('')
@@ -292,7 +293,7 @@ export function GuestWaitlist({
   async function leave() {
     if (busy) return
     setBusy(true)
-    key.current ??= crypto.randomUUID()
+    key.current ??= randomId()
     try {
       checked(
         await guest.POST('/guest/waitlist/leave', {

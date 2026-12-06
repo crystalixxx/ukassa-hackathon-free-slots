@@ -1,3 +1,4 @@
+import { randomId } from '../../api/randomId'
 
 import { useEffect, useRef, useState } from 'react'
 
@@ -145,7 +146,7 @@ export function Studio() {
   }
 
   async function cancel(id: string): Promise<boolean> {
-    const key = commands.current.get(id) ?? crypto.randomUUID()
+    const key = commands.current.get(id) ?? randomId()
     commands.current.set(id, key)
     try {
       await mutate(async () => checked(await studio.POST('/studio/bookings/{id}/cancel', {

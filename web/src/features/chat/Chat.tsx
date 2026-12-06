@@ -1,3 +1,4 @@
+import { randomId } from '../../api/randomId'
 import { useGuest } from '../../api/guestContext'
 import { useLayoutEffect, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { checked, problem, date, money, type Message } from '../../api/client'
@@ -213,7 +214,7 @@ function NewRequest({
     if (busy || (!manual && !message)) return
     setBusy(true)
     setError('')
-    startKey.current ||= crypto.randomUUID()
+    startKey.current ||= randomId()
     try {
       const thread = checked(
         await guest.POST('/guest/request-threads', {
@@ -223,7 +224,7 @@ function NewRequest({
       let id = thread.request_id
       if (!manual) {
         if (retry.current?.text !== message)
-          retry.current = { text: message, id: crypto.randomUUID() }
+          retry.current = { text: message, id: randomId() }
         const result = checked(
           await guest.POST('/guest/messages', {
             body: { message_id: retry.current.id, request_id: id, text: message },
@@ -428,7 +429,7 @@ function Conversation({
     if (!text.trim() || busy) return
     const signature = JSON.stringify([text, choice, replyTo])
     if (retry.current?.signature !== signature)
-      retry.current = { signature, id: crypto.randomUUID() }
+      retry.current = { signature, id: randomId() }
     setBusy(true)
     setError('')
     try {

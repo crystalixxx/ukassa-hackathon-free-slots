@@ -1,3 +1,4 @@
+import { randomId } from '../../../api/randomId'
 import { useState, type FormEvent } from 'react'
 import { studio, checked, groupAmount, problem, type Schedule } from '../../../api/client'
 
@@ -100,7 +101,7 @@ export function SessionQuota({ session, busy, mutate }: Props) {
         return
       }
       if (!name.trim()) { setError('Укажите имя гостя.'); return }
-      await send({ action: 'book', seats: target, command_id: crypto.randomUUID(), guest_name: name.trim() })
+      await send({ action: 'book', seats: target, command_id: randomId(), guest_name: name.trim() })
       return
     }
     if (changed) {
@@ -113,7 +114,7 @@ export function SessionQuota({ session, busy, mutate }: Props) {
     }
     if (delta === 0) { setMode(undefined); setNotice('Количество мест не изменилось.'); return }
     await send({ action: delta > 0 ? 'publish' : 'withdraw', seats: Math.abs(delta),
-      expected_free_seats: initialFree, command_id: crypto.randomUUID() })
+      expected_free_seats: initialFree, command_id: randomId() })
   }
 
   if (pending) return <div className="fs-quota">

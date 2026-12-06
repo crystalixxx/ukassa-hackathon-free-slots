@@ -1,3 +1,4 @@
+import { randomId } from '../../api/randomId'
 import { useGuest } from '../../api/guestContext'
 import { useEffect, useRef, useState } from 'react'
 import type { components } from '../../api/schema'
@@ -63,7 +64,7 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone, servi
   }, [id])
   async function accept() {
     if (!offer || busy) return
-    command.current ??= crypto.randomUUID()
+    command.current ??= randomId()
     setBusy(true)
     setError('')
     try {
@@ -84,7 +85,7 @@ export function CheckoutCard({ offer, bookingId, state, waiting, timezone, servi
   }
   async function decline() {
     if (!offer || busy) return
-    declineKey.current ??= crypto.randomUUID()
+    declineKey.current ??= randomId()
     setBusy(true)
     setError('')
     try {

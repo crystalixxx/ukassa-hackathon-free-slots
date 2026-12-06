@@ -1,3 +1,4 @@
+import { randomId } from '../../../api/randomId'
 import { useState, useRef, type FormEvent } from 'react'
 import { checked, problem, studio, type Catalog, type StudioProfile } from '../../../api/client'
 
@@ -7,7 +8,7 @@ interface Lesson {
   weekly: boolean
 }
 
-const newLesson = (): Lesson => ({ id: crypto.randomUUID(), bookings: [], weekly: false })
+const newLesson = (): Lesson => ({ id: randomId(), bookings: [], weekly: false })
 function readCatalog(data: FormData, lessons: Lesson[], profile: StudioProfile): Catalog {
   const field = (name: string) => String(data.get(name) ?? '').trim()
   const services = new Map<string, string>()
@@ -69,7 +70,7 @@ export function ScheduleEditor({ profile, initial = false, onSaved, onClose }: P
         onSaved(checked(await studio.PUT('/studio/onboarding', { body: catalog })))
       } else {
         const payload = JSON.stringify(catalog)
-        if (retry.current?.payload !== payload) retry.current = { payload, key: crypto.randomUUID() }
+        if (retry.current?.payload !== payload) retry.current = { payload, key: randomId() }
         onSaved(checked(await studio.POST('/studio/schedule', { body: { command_id: retry.current.key, catalog } })))
       }
     } catch (e) { setError(problem(e)) }
@@ -116,7 +117,7 @@ export function ScheduleEditor({ profile, initial = false, onSaved, onClose }: P
               <button type="button" className="fs-text-button" onClick={() => changeBookings(id, bookings.filter(b => b !== ref))}>Убрать запись</button>
             </div>)}
             <div className="fs-form-row">
-              <button type="button" className="fs-text-button" onClick={() => changeBookings(id, [...bookings, crypto.randomUUID()])}>Добавить исходную запись</button>
+              <button type="button" className="fs-text-button" onClick={() => changeBookings(id, [...bookings, randomId()])}>Добавить исходную запись</button>
               {lessons.length > 1 && <button type="button" className="fs-text-button" onClick={() => setLessons(lessons.filter(s => s.id !== id))}>Убрать занятие</button>}
             </div>
           </fieldset>
