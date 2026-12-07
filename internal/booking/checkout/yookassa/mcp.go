@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"freeslot.local/app/internal/platform"
 
 	checkout "freeslot.local/app/internal/booking/checkout/core"
 )
@@ -262,7 +263,9 @@ func parseMinor(raw string) (int64, error) {
 	return strconv.ParseInt(whole+fraction+strings.Repeat("0", 2-len(fraction)), 10, 64)
 }
 
-func call(ctx context.Context, session *mcp.ClientSession, name string, args, decoded any) error {
+func call(ctx context.Context, session *mcp.ClientSession, name string, args, decoded any) (resultErr error) {
+	started := time.Now()
+	defer func() { platform.Observe("mcp_"+name, started, resultErr) }()
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil || result == nil || result.IsError {
 		slog.Warn("YooKassa MCP tool call failed", "tool", name)

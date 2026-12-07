@@ -19,6 +19,15 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	if platform.Env("METRICS_ENABLED", "false") == "true" {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /metrics", platform.Metrics(db, false))
+		go func() {
+			if err := platform.Serve(ctx, ":9090", mux); err != nil {
+				log.Printf("metrics server: %v", err)
+			}
+		}()
+	}
 	w := worker.Outbox{DB: db, Client: &http.Client{Timeout: 5 * time.Second}, Endpoint: platform.Env("AGENT_URL", "http://127.0.0.1:8082") + "/internal/events", Token: platform.ServiceToken()}
 	go w.Run(ctx)
 	inv := &inventory.Inventory{DB: db}

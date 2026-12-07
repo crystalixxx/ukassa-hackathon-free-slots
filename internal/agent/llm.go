@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+
+	"freeslot.local/app/internal/platform"
 )
 
 type Model struct {
@@ -21,8 +24,9 @@ type modelMessage struct {
 	Content string `json:"content"`
 }
 
-func (m Model) decide(ctx context.Context, input any, history []modelMessage, text string) (decision, error) {
-	var out decision
+func (m Model) decide(ctx context.Context, input any, history []modelMessage, text string) (out decision, resultErr error) {
+	started := time.Now()
+	defer func() { platform.Observe("llm", started, resultErr) }()
 	data, err := json.Marshal(input)
 	if err != nil {
 		return out, err
